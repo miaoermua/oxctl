@@ -396,7 +396,7 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 
 请求体：`{"action": "start|stop|restart|enable|disable"}`
 
-- **systemd 应用**（有 `unit`）：执行 `systemctl <action> <unit>`，返回 `200 {"ok": true, "app": {...}, "status": {...}}`（注意：无论 systemctl 返回码如何都返回 200，实际结果以 `status` 为准）。
+- **systemd 应用**（有 `unit`）：存在 `/usr/trim/bin/appcenter-cli` 且 `action` 为 `start|stop|restart` 时优先经 `appcenter-cli start|stop <name>`（`restart` 为 stop 后 start），由其执行 `cmd/main` → `systemctl` 并同步 `appcenter.app.status` 与桌面入口 `trim_sac.entry.state`；失败时回退 `systemctl <action> <unit>`，仍失败返回 `500 {"ok": false, "error": "应用 ... 失败：...", "app": {...}}`。无 `appcenter-cli` 时直接执行 `systemctl <action> <unit>`，返回 `200 {"ok": true, "app": {...}, "status": {...}}`（注意：该回退路径无论 systemctl 返回码如何都返回 200，实际结果以 `status` 为准）。`enable|disable` 始终直接 `systemctl`。
 - **Docker 应用**（无 `unit`、有 `docker`）：`action` 仅支持 `start|stop|restart`（`enable|disable` 返回 400）；执行 `/bin/bash <folder>/oxctl-ctl.sh <action>`（内部为 `docker compose -p <project> -f <compose> up -d --remove-orphans` / `stop` / stop+up），成功返回 `200 {"ok": true, "app": {...}, "status": {...}}`，compose 返回非 0 时返回 `500 {"ok": false, "error": "docker compose ... 失败：...", "app": {...}, "status": {...}}`。
 - 应用既无 `unit` 也无 `docker` 时返回 `400 {"ok": false, "error": "该应用未关联 systemd 单元"}`。
 - 应用不存在返回 404；action 非法返回 400。

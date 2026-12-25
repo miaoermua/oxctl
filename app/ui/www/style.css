@@ -153,6 +153,8 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .btn .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:rot .7s var(--semi-transition_function-linear) infinite}
 .btn:not(.primary):not(.danger-solid) .spin{border-color:var(--fill2);border-top-color:var(--text1)}
 @keyframes rot{to{transform:rotate(360deg)}}
+/* 部署中按钮：只显示阶段/百分比文字，保持不透明便于阅读 */
+.btn.busy[disabled]{opacity:1;cursor:progress}
 
 .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--text3)}
 .dot.green{background:var(--success)}
@@ -280,6 +282,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
   transition:border-color var(--tx-hover),box-shadow var(--tx-hover);
 }
 .acard:hover{border-color:var(--border);box-shadow:var(--shadow-1)}
+.acard.menu-open{z-index:30}
 /* 图标水印：绝对定位装饰层（z-0），内容层 z-10；只对装饰自身设透明度，不影响前景对比度 */
 .acard>.ac-wm{position:absolute;inset:0;z-index:0;pointer-events:none;user-select:none;overflow:hidden;color:var(--brand)}
 .ac-wm-i{

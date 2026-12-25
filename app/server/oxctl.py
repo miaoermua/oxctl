@@ -340,6 +340,7 @@ class Ctx:
         self.docker_lock = threading.Lock()
         self.upg_lock = threading.Lock()
         self.upgrade_progress = None  # 自更新实时进度（下载字节等），供「关于」页按钮内轮询显示
+        self.install_progress = None  # 模板部署/更新实时进度（阶段、下载字节），供部署按钮内轮询显示
         self.log_path = os.path.join(data_dir, "oxctl.log")
         os.makedirs(data_dir, exist_ok=True)
         self.token = self._load_token()
@@ -1607,6 +1608,31 @@ def _docker_app_action(name, docker, action):
     return _docker_ctl_call(docker, action)
 
 
+def _unit_app_action(name, unit, action):
+    """systemd 单元应用启停：优先 appcenter-cli（同步 appcenter 状态与桌面入口 trim_sac.entry），
+    不可用或失败时回退直接 systemctl。"""
+    if _appcenter_cli_path() and action in ("start", "stop", "restart"):
+        if action == "start":
+            if appcenter_cli_status(name) == "running":
+                # appcenter 记录已运行（可能只是 unit 被外部停掉），appcenter-cli 会直接说 already started
+                return sctl("start", unit)
+            rc, out, err = _appcenter_cli_call(["start", name], timeout=180)
+            if rc != 0:
+                return sctl("start", unit)
+            return rc, out, err
+        if action == "stop":
+            rc, out, err = _appcenter_cli_call(["stop", name], timeout=180)
+            if rc != 0:
+                return sctl("stop", unit)
+            return rc, out, err
+        _appcenter_cli_call(["stop", name], timeout=180)
+        rc, out, err = _appcenter_cli_call(["start", name], timeout=180)
+        if rc != 0:
+            return sctl("restart", unit)
+        return rc, out, err
+    return sctl(action, unit)
+
+
 def _provision_app(name, title, desc, route, unit=None, service_name=None,
                    icon_src=None, icon_small_src=None, version=APP_VERSION, docker_ctl=None):
     """按 appcenter 安装后的真实布局落盘（等价于 fnpack + appcenter-cli install-local 的产物）。
@@ -1946,10 +1972,14 @@ def create_app(ctx, body, actor="ui"):
                 pass
             sctl("daemon-reload")
         return 500, {"ok": False, "error": err_p}
-    # docker 应用先登记为 stopped：是否安装后自动启动由模板 install.auto_start 决定（默认启动；
-    # false 时保持未启动，等用户后续显式启动）；启动统一经 appcenter-cli start
-    # （cmd/main -> oxctl-ctl.sh），更新时若原先在运行则由 update_template 重新拉起。
-    reg_status = "stopped" if (docker and _appcenter_cli_path()) else "running"
+    # 有 systemd 单元或 docker 的应用先登记为 stopped，再用 appcenter-cli start 启动：
+    # appcenter-cli 会经 cmd/main 启动应用（docker -> oxctl-ctl.sh，systemd 单元 -> systemctl start）
+    # 并通知 trim_sac 同步桌面入口 trim_sac.entry（直接 systemctl start 不会触发 trim_sac 同步，
+    # 桌面图标/快捷方式不出现）。docker 应用是否安装后自动启动由模板 install.auto_start 决定
+    # （默认启动；false 时保持 stopped，等用户后续显式启动）；单元应用在本函数内立即拉起。
+    has_cli = bool(_appcenter_cli_path())
+    cli_start = has_cli and (bool(docker) or bool(unit))
+    reg_status = "stopped" if cli_start else "running"
     rc2, err2, appcenter_id = _appcenter_register(
         name, title, desc, route, icon="ui/images/icon_{0}.png",
         app_path="/var/apps/" + name, micro_app=True, version=version, status=reg_status)
@@ -1969,8 +1999,21 @@ def create_app(ctx, body, actor="ui"):
         sctl("daemon-reload")
         if body.get("enabled", True) is not False:
             sctl("enable", unit)
-        rc_s, out_s, err_s = sctl("start", unit)
-        app["warning"] = "" if rc_s == 0 else ("unit 已写入但启动失败：%s" % (err_s or out_s or "unknown"))
+    if not docker:
+        if cli_start and unit:
+            rc_s, out_s, err_s = _appcenter_cli_call(["start", name], timeout=180)
+            if rc_s != 0:
+                # appcenter-cli 失败时仍直接启动单元（此时桌面入口可能未同步，仅告警）
+                rc_f, out_f, err_f = sctl("start", unit)
+                if rc_f == 0:
+                    rc_s, out_s, err_s = 0, out_f, err_f
+                else:
+                    err_s = err_f or out_f or err_s
+            if rc_s != 0:
+                app["warning"] = "应用启动失败：%s" % ((err_s or out_s or "unknown")[-300:])
+        elif created_unit and unit:
+            rc_s, out_s, err_s = sctl("start", unit)
+            app["warning"] = "" if rc_s == 0 else ("unit 已写入但启动失败：%s" % (err_s or out_s or "unknown"))
 
     if existing:
         existing.clear()
@@ -2011,7 +2054,16 @@ def action_app(ctx, name, action, actor="ui"):
                "enable": ["enable", unit], "disable": ["disable", unit]}
     if action not in mapping:
         return 400, {"ok": False, "error": "action 仅支持 start|stop|restart|enable|disable"}
-    sctl(*mapping[action])
+    if action in ("start", "stop", "restart") and _appcenter_cli_path():
+        # 经 appcenter-cli 启停：cmd/main 桥接 systemctl，并同步 appcenter.app.status 与
+        # 桌面入口 trim_sac.entry.state（停止时桌面图标隐藏，启动时恢复）
+        with ctx.docker_lock:
+            rc_a, out_a, err_a = _unit_app_action(name, unit, action)
+        if rc_a != 0:
+            return 500, {"ok": False, "error": "应用 %s 失败：%s" % (action, (err_a or out_a or ("rc=%d" % rc_a))[-400:]),
+                         "app": _app_public(app)}
+    else:
+        sctl(*mapping[action])
     st = unit_status(unit)
     ctx.add_history("app." + action, "%s (%s)" % (name, unit), actor)
     return 200, {"ok": True, "app": _app_public(app), "status": st}
@@ -2612,17 +2664,23 @@ def get_icon(ctx, kind, key):
     return 200, data, mime
 
 
-def _prepare_binary(ctx, tpl, vars_, staging):
+def _prepare_binary(ctx, tpl, vars_, staging, prog=None):
     inst = tpl["install"]
     app_dir = vars_["app_dir"]
     os.makedirs(app_dir, exist_ok=True)
     fdir = os.path.join(staging, "fetch")
     os.makedirs(fdir, exist_ok=True)
-    for f in inst.get("fetch") or []:
+    fetch = inst.get("fetch") or []
+    for i, f in enumerate(fetch):
         as_ = _clean(f.get("as"), 80)
         if not re.match(r"^[A-Za-z0-9._-]{1,80}$", as_):
             raise TemplateError("fetch.as 非法：%r" % f.get("as"))
-        _http_download(_render_final(f.get("url", ""), vars_), os.path.join(fdir, as_))
+        if prog:
+            prog(phase="download", label=as_, index=i + 1, count=len(fetch), done=0, total=0)
+        _http_download(_render_final(f.get("url", ""), vars_), os.path.join(fdir, as_),
+                       progress=(lambda done, total: prog(done=done, total=total)) if prog else None)
+    if prog:
+        prog(phase="unpack", label="", index=0, count=0, done=0, total=0)
     cks = inst.get("checksum")
     if isinstance(cks, dict):
         cks = [cks]
@@ -2657,7 +2715,7 @@ def _prepare_binary(ctx, tpl, vars_, staging):
         _write_text(p, _render_final(f.get("content", ""), vars_), _parse_mode(f.get("mode"), 0o644))
 
 
-def _prepare_docker(ctx, tpl, vars_, staging):
+def _prepare_docker(ctx, tpl, vars_, staging, prog=None):
     inst = tpl["install"]
     app_dir = vars_["app_dir"]
     dc, err = _docker_compose_cmd()
@@ -2688,6 +2746,8 @@ def _prepare_docker(ctx, tpl, vars_, staging):
         if old is not None:
             _write_text(cpath, old)
         raise TemplateError("拉取镜像失败（%s）：%s" % (image, (err or out or ("rc=%d" % rc))[-600:]))
+    if prog:
+        prog(phase="config", label="", index=0, count=0, done=0, total=0)
     project = _pick_docker_project(vars_["name"], app_dir, cfile)
     _write_text(os.path.join(app_dir, "oxctl-ctl.sh"), _docker_ctl_script(project, cpath, dc), 0o755)
     # 兼容旧文档/手工调用：start.sh 等价于 oxctl-ctl.sh start
@@ -2704,13 +2764,13 @@ def _prepare_docker(ctx, tpl, vars_, staging):
     }
 
 
-def _deploy_template_files(ctx, tpl, vars_, staging):
+def _deploy_template_files(ctx, tpl, vars_, staging, prog=None):
     typ = tpl["install"].get("type")
     if typ == "binary":
-        _prepare_binary(ctx, tpl, vars_, staging)
+        _prepare_binary(ctx, tpl, vars_, staging, prog=prog)
         return {}
     elif typ == "docker":
-        return _prepare_docker(ctx, tpl, vars_, staging) or {}
+        return _prepare_docker(ctx, tpl, vars_, staging, prog=prog) or {}
     else:
         raise TemplateError("不支持的模板类型：%s" % typ)
 
@@ -2864,6 +2924,61 @@ def check_template_updates(ctx, actor="ui"):
         return 200, {"ok": True, "checked_at": now_str(), "templates": list_templates(ctx)}
 
 
+def _tpl_prog_start(ctx, tid, tpl, action, phase):
+    """开始记录一次部署/更新的实时进度，返回 prog(phase=..., done=..., total=...) 回调。"""
+    t0 = time.time()
+    ps = {"active": True, "tid": tid, "title": tpl.get("title") or tid, "action": action,
+          "phase": phase, "label": "", "bytes": 0, "total": 0, "index": 0, "count": 0,
+          "started_at": t0, "updated_at": t0, "error": ""}
+    with ctx.lock:
+        ctx.install_progress = ps
+
+    def _prog(phase=None, label=None, index=None, count=None, done=None, total=None, active=None, error=None):
+        with ctx.lock:
+            if phase is not None:
+                ps["phase"] = phase
+            if label is not None:
+                ps["label"] = label
+            if index is not None:
+                ps["index"] = index
+            if count is not None:
+                ps["count"] = count
+            if done is not None:
+                ps["bytes"] = done
+            if total is not None:
+                ps["total"] = total
+            if active is not None:
+                ps["active"] = active
+            if error is not None:
+                ps["error"] = error
+            ps["updated_at"] = time.time()
+
+    return _prog
+
+
+def _tpl_progress_view(ctx):
+    p = ctx.install_progress
+    if not isinstance(p, dict):
+        return None
+    now = time.time()
+    return {
+        "active": bool(p.get("active")),
+        "tid": p.get("tid", ""),
+        "title": p.get("title", ""),
+        "action": p.get("action", "install"),
+        "phase": p.get("phase", ""),
+        "label": p.get("label", ""),
+        "bytes": int(p.get("bytes") or 0),
+        "total": int(p.get("total") or 0),
+        "index": int(p.get("index") or 0),
+        "count": int(p.get("count") or 0),
+        "started_at": round(float(p.get("started_at") or 0), 1),
+        "stalled_sec": round(max(0.0, now - float(p.get("updated_at") or now)), 1),
+        "elapsed_sec": round(max(0.0, now - float(p.get("started_at") or now)), 1),
+        "error": p.get("error", ""),
+    }
+
+
 def install_template(ctx, tid, inputs, actor="ui"):
     with ctx.tpl_lock:
         tpl = find_template(ctx, tid)
@@ -2880,14 +2995,19 @@ def install_template(ctx, tid, inputs, actor="ui"):
             return 400, {"ok": False, "error": str(e)}
         staging = _mkstaging(ctx)
         prep = {}
+        kind = (tpl.get("install") or {}).get("type") or ""
+        prog = _tpl_prog_start(ctx, tid, tpl, "install", "download" if kind == "binary" else "pull")
         try:
-            prep = _deploy_template_files(ctx, tpl, vars_, staging) or {}
+            prep = _deploy_template_files(ctx, tpl, vars_, staging, prog=prog) or {}
+            prog(phase="icon", label="", index=0, count=0, done=0, total=0)
             icon_path, icon_small_path = _fetch_template_icon(tpl, vars_, vars_["app_dir"])
+            prog(phase="start", label="", index=0, count=0, done=0, total=0)
             body = _template_app_body(tpl, vars_, icon_path, icon_small_path, prep)
             with ctx.lock:
                 code, res = create_app(ctx, body, actor)
                 if code != 200:
                     _rollback_docker(prep, vars_)
+                    prog(phase="failed", active=False, error=str(res.get("error") or "创建应用失败"))
                     return code, res
                 app = find_app(ctx, tpl["name"])
                 _mark_template_app(app, tpl, resolved, vars_, prep)
@@ -2917,12 +3037,15 @@ def install_template(ctx, tid, inputs, actor="ui"):
                     out["warning"] = warning
                 if notice:
                     out["notice"] = notice
+                prog(phase="done", active=False)
                 return 200, out
         except TemplateError as e:
             _rollback_docker(prep, vars_)
+            prog(phase="failed", active=False, error=str(e))
             return 500, {"ok": False, "error": str(e)}
         except Exception as e:  # noqa
             _rollback_docker(prep, vars_)
+            prog(phase="failed", active=False, error="%s: %s" % (type(e).__name__, e))
             return 500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -2946,13 +3069,18 @@ def update_template(ctx, tid, actor="ui"):
             return 400, {"ok": False, "error": str(e)}
         staging = _mkstaging(ctx)
         prep = {}
+        kind = (tpl.get("install") or {}).get("type") or ""
+        prog = _tpl_prog_start(ctx, tid, tpl, "update", "download" if kind == "binary" else "pull")
         try:
-            prep = _deploy_template_files(ctx, tpl, vars_, staging) or {}
+            prep = _deploy_template_files(ctx, tpl, vars_, staging, prog=prog) or {}
+            prog(phase="icon", label="", index=0, count=0, done=0, total=0)
             icon_path, icon_small_path = _fetch_template_icon(tpl, vars_, vars_["app_dir"])
+            prog(phase="start", label="", index=0, count=0, done=0, total=0)
             body = _template_app_body(tpl, vars_, icon_path, icon_small_path, prep)
             with ctx.lock:
                 code, res = create_app(ctx, body, actor)
                 if code != 200:
+                    prog(phase="failed", active=False, error=str(res.get("error") or "创建应用失败"))
                     return code, res
                 app = find_app(ctx, tpl["name"])
                 _mark_template_app(app, tpl, resolved, vars_, prep)
@@ -2983,10 +3111,13 @@ def update_template(ctx, tid, actor="ui"):
                 out["template"] = _template_public_info(ctx, tpl)
                 if app.get("warning") and not out.get("warning"):
                     out["warning"] = app["warning"]
+                prog(phase="done", active=False)
                 return 200, out
         except TemplateError as e:
+            prog(phase="failed", active=False, error=str(e))
             return 500, {"ok": False, "error": str(e)}
         except Exception as e:  # noqa
+            prog(phase="failed", active=False, error="%s: %s" % (type(e).__name__, e))
             return 500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -3554,6 +3685,7 @@ def help_payload(ctx):
             {"method": "GET", "path": "/api/icon/{tpl|app}/{id}", "desc": "应用图标：服务端联网拉取官方图标并缓存到数据目录 icons/，失败返回 404（前端不显示）"},
             {"method": "GET", "path": "/api/templates", "desc": "应用模板列表（含安装状态、可更新版本）"},
             {"method": "POST", "path": "/api/templates/check", "desc": "检查上游最新版本（GitHub Release / 版本 JSON）"},
+            {"method": "GET", "path": "/api/templates/install/progress", "desc": "模板部署/更新实时进度（阶段 phase、当前下载文件、已下载 bytes/total、停滞秒数），供部署按钮内显示"},
             {"method": "POST", "path": "/api/templates/{id}/install", "desc": "按模板部署为 fnOS 原生应用，body: {\"inputs\":{\"port\":\"11211\"}}"},
             {"method": "POST", "path": "/api/templates/{id}/update", "desc": "按模板当前版本重新部署并重启（保留数据与输入参数）"},
             {"method": "DELETE", "path": "/api/templates/{id}", "desc": "卸载模板应用（移除应用、服务、数据目录与模板文件）"},
@@ -3911,6 +4043,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/templates":
                     with ctx.lock:
                         return self._json(200, {"ok": True, "templates": list_templates(ctx)})
+                if path == "/api/templates/install/progress":
+                    with ctx.lock:
+                        return self._json(200, {"ok": True, "progress": _tpl_progress_view(ctx)})
                 if path == "/api/guard":
                     return self._json(200, {"ok": True, **guard_status(ctx)})
                 if path == "/api/update":

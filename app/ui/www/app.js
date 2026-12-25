@@ -801,6 +801,46 @@
     $('tpl-modal').classList.remove('show');
     S.tplCurrent = null;
   }
+  // 部署进度：按钮内只更新文字节点，转圈圈（.spin）DOM 常驻，避免每次刷新进度都重建重播动画
+  function btnBusy(btn, text) {
+    if (!btn._busyText || !btn.contains(btn._busyText)) {
+      btn.classList.add('busy');
+      btn.innerHTML = '<span class="spin"></span><span class="btn-busy-x"></span>';
+      btn._busyText = btn.querySelector('.btn-busy-x');
+    }
+    var t = String(text == null ? '' : text);
+    if (btn._busyText.textContent !== t) btn._busyText.textContent = t;
+  }
+  function btnBusyReset(btn) {
+    if (!btn) return;
+    btn.classList.remove('busy');
+    btn._busyText = null;
+  }
+  function tplProgText(pr) {
+    switch (pr && pr.phase) {
+      case 'download': {
+        var pct = pr.total > 0 ? Math.min(100, Math.floor(pr.bytes * 100 / pr.total)) : null;
+        var tip = '正在下载 ' + (pr.label || '安装包') + (pr.count > 1 ? '（' + pr.index + '/' + pr.count + '）' : '');
+        if (pr.stalled_sec >= 3) tip += ' · 已停滞 ' + Math.floor(pr.stalled_sec) + ' 秒';
+        return [pct === null ? '下载中…' : ('下载中 ' + pct + '%'), tip];
+      }
+      case 'pull':
+        return ['拉取镜像… ' + Math.floor(pr.elapsed_sec || 0) + ' 秒', '正在拉取 Docker 镜像（docker compose pull），镜像较大时可能需要几分钟'];
+      case 'unpack':
+        return ['解压安装…', '正在校验并解压安装包到应用目录'];
+      case 'config':
+        return ['写入配置…', '正在写入配置并登记到 fnOS 应用中心'];
+      case 'icon':
+        return ['获取图标…', '正在获取应用图标'];
+      case 'start':
+        return ['启动服务…', '正在创建桌面入口并启动服务'];
+      case 'done':
+        return ['部署完成', ''];
+      case 'failed':
+        return ['部署失败', pr.error || '部署失败'];
+    }
+    return null;
+  }
   async function doTplDeploy() {
     var tpl = S.tplCurrent;
     if (!tpl) return;
@@ -809,19 +849,35 @@
       inputs[el.getAttribute('data-tpl-input')] = el.value.trim();
     });
     var b = $('btn-tpl-deploy');
+    var tipEl = $('tpl-modal-tip');
+    var t0 = Date.now() / 1000;
     b.disabled = true;
-    b.innerHTML = '<span class="spin"></span> 正在部署…';
-    $('tpl-modal-tip').textContent = '下载 / 解压或拉取镜像中，可能需要几分钟…';
+    btnBusy(b, '准备中…');
+    tipEl.textContent = '正在连接部署服务…';
+    // 部署与下载在 POST 内同步进行；同时轮询进度，把阶段与下载百分比显示在按钮里
+    var timer = setInterval(async function () {
+      try {
+        var pr = (await api('api/templates/install/progress')).progress;
+        if (!pr || pr.tid !== tpl.id || (pr.started_at && pr.started_at < t0 - 1)) return;
+        var v = tplProgText(pr);
+        if (!v) return;
+        btnBusy(b, v[0]);
+        if (v[1]) tipEl.textContent = v[1];
+      } catch (e) { /* 忽略进度查询失败，继续等 POST 返回 */ }
+    }, 350);
     try {
       var r = await api('api/templates/' + encodeURIComponent(tpl.id) + '/install', { method: 'POST', body: { inputs: inputs } });
+      clearInterval(timer);
       if (r.warning) toast(r.warning, 'err');
       if (r.notice) toast(r.notice, 'warn', 8000);
       if (!r.warning && !r.notice) toast('已部署：' + tpl.title + ' v' + tpl.version, 'ok');
       closeTplModal();
     } catch (e) {
+      clearInterval(timer);
       showErr(e);
-      $('tpl-modal-tip').textContent = String((e && e.message) || e);
+      tipEl.textContent = String((e && e.message) || e);
     }
+    btnBusyReset(b);
     b.disabled = false;
     b.textContent = '部署';
     await load(true);
@@ -857,6 +913,8 @@
       m.classList.remove('open');
       var b = m.querySelector('[data-menu-toggle]');
       if (b) b.setAttribute('aria-expanded', 'false');
+      var c = m.closest('.acard');
+      if (c) c.classList.remove('menu-open');
     });
   }
   function toggleAcMenu(btn) {
@@ -866,6 +924,9 @@
     closeAcMenus();
     if (wasOpen) return;
     wrap.classList.add('open');
+    // 抬升菜单所在卡片的层叠顺序，避免菜单被后面的卡片盖住（.ac-in 的 z-index 会形成层叠上下文）
+    var card = wrap.closest('.acard');
+    if (card) card.classList.add('menu-open');
     btn.setAttribute('aria-expanded', 'true');
     var pop = wrap.querySelector('.ac-menu-pop');
     if (!pop) return;
