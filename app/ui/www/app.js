@@ -74,7 +74,7 @@
     catch (e) { showDisclaimer(); }
   }
 
-  function toast(msg, type) {
+  function toast(msg, type, ms) {
     var t = document.createElement('div');
     t.className = 'toast ' + (type || '');
     var d = document.createElement('span'); d.className = 'tdot';
@@ -85,7 +85,7 @@
       t.style.transition = 'opacity .25s';
       t.style.opacity = '0';
       setTimeout(function () { t.remove(); }, 280);
-    }, 3200);
+    }, ms || 3200);
   }
   function showErr(e) { toast(String((e && e.message) || e), 'err'); }
 
@@ -563,7 +563,9 @@
     $('tpl-modal-tip').textContent = '下载 / 解压或拉取镜像中，可能需要几分钟…';
     try {
       var r = await api('api/templates/' + encodeURIComponent(tpl.id) + '/install', { method: 'POST', body: { inputs: inputs } });
-      if (r.warning) toast(r.warning, 'err'); else toast('已部署：' + tpl.title + ' v' + tpl.version, 'ok');
+      if (r.warning) toast(r.warning, 'err');
+      if (r.notice) toast(r.notice, 'warn', 8000);
+      if (!r.warning && !r.notice) toast('已部署：' + tpl.title + ' v' + tpl.version, 'ok');
       closeTplModal();
     } catch (e) {
       showErr(e);

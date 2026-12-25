@@ -1688,8 +1688,9 @@ def create_app(ctx, body, actor="ui"):
                 pass
             sctl("daemon-reload")
         return 500, {"ok": False, "error": err_p}
-    # docker 应用先登记为 stopped，由调用方（安装/更新）经 appcenter-cli start 拉起：
-    # 这样 appcenter 走完整的启动流程（同步桌面入口 state=running 并广播事件）
+    # docker 应用先登记为 stopped：是否安装后自动启动由模板 install.auto_start 决定（默认启动；
+    # false 时保持未启动，等用户后续显式启动）；启动统一经 appcenter-cli start
+    # （cmd/main -> oxctl-ctl.sh），更新时若原先在运行则由 update_template 重新拉起。
     reg_status = "stopped" if (docker and _appcenter_cli_path()) else "running"
     rc2, err2, appcenter_id = _appcenter_register(
         name, title, desc, route, icon="ui/images/icon_{0}.png",
@@ -2422,18 +2423,27 @@ def install_template(ctx, tid, inputs, actor="ui"):
                 app = find_app(ctx, tpl["name"])
                 _mark_template_app(app, tpl, resolved, vars_, prep)
                 warning = _prep_warning(prep) or app.get("warning") or ""
-                if app.get("docker"):
+                notice = ""
+                if app.get("docker") and (tpl.get("install") or {}).get("auto_start", True) is False:
+                    # 复杂 compose 模板（如 immich）声明 install.auto_start=false：只拉镜像 + 写 compose +
+                    # 登记 dockermgr，不自动启动容器，等用户改好配置后再经 ctl 启动。
+                    proj = (app.get("docker") or {}).get("project") or tpl["name"]
+                    notice = ("已拉取镜像并登记到 fnOS Docker Compose（项目 %s），默认未启动容器。"
+                              "请先按需完成配置，再到「应用」页或 fnOS Docker → Compose 点击启动。" % proj)
+                elif app.get("docker"):
                     with ctx.docker_lock:
                         rc_s, o_s, e_s = _docker_app_action(app["name"], app["docker"], "start")
                     if rc_s != 0 and not warning:
                         warning = "容器启动失败：%s" % ((e_s or o_s or ("rc=%d" % rc_s))[-300:])
                 if warning:
                     app["warning"] = warning
-                ctx.add_history("template.install", "%s %s" % (tid, vars_["version"]), actor)
+                ctx.add_history("template.install", "%s %s%s" % (tid, vars_["version"], "（已登记，未启动）" if notice else ""), actor)
                 ctx.save()
                 out = {"ok": True, "app": _app_public(app), "template": _template_public_info(ctx, tpl)}
                 if warning:
                     out["warning"] = warning
+                if notice:
+                    out["notice"] = notice
                 return 200, out
         except TemplateError as e:
             _rollback_docker(prep, vars_)

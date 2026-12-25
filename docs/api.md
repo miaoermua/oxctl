@@ -424,13 +424,13 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 - 404：模板不存在
 - 409：同名应用已存在
 - 500：下载、校验、解压、`docker compose pull` 或写入 appcenter 失败（`error` 为具体原因）
-- 200：`{"ok":true,"app":{...},"template":{...},"warning":"..."}`（`warning` 在 unit 写入但启动失败，或 Docker 模板部署成功但未登记到 fnOS Docker Compose 时出现）
+- 200：`{"ok":true,"app":{...},"template":{...},"warning":"...","notice":"..."}`（`warning` 在 unit 写入但启动失败、Docker 模板启动容器失败，或 Docker 模板部署成功但未登记到 fnOS Docker Compose 时出现；`notice` 仅在模板声明 `install.auto_start: false`（如 immich）时出现，说明已登记但默认未启动容器、需先配置再手动启动，前端只弹一次提醒）
 
-同步执行：二进制模板会下载并校验压缩包、解压、写文件、创建应用；Docker 模板会生成 compose 并拉取镜像、生成 `oxctl-ctl.sh`、把项目登记进 `/usr/trim/etc/dockermgr.conf` 并重启 `dockermgr.service`。Docker 部署在创建应用阶段失败时会回滚已登记的 Compose 项目（`compose down` + 注销）。CLI 已放宽超时到 900 秒。
+同步执行：二进制模板会下载并校验压缩包、解压、写文件、创建应用；Docker 模板会生成 compose 并拉取镜像、生成 `oxctl-ctl.sh`、把项目登记进 `/usr/trim/etc/dockermgr.conf` 并重启 `dockermgr.service`。`install.auto_start` 默认 `true`，会继续经 `appcenter-cli start` / `oxctl-ctl.sh` 启动容器；为 `false`（当前仅 immich）时不自动启动，appcenter 登记为 `stopped`，由用户在「应用」页或 fnOS Docker → Compose 点击启动，经 `appcenter-cli` / `oxctl-ctl.sh` 托管。Docker 部署在创建应用阶段失败时会回滚已登记的 Compose 项目（`compose down` + 注销）。CLI 已放宽超时到 900 秒。
 
 ### POST `/api/templates/{id}/update`
 
-无请求体。使用已保存的 `template_inputs` 与模板当前 `version` 重新部署，更新 appcenter 版本与 manifest，随后 binary 应用 `systemctl restart oxapp-<name>.service`、Docker 应用若原本在运行则执行 `oxctl-ctl.sh restart` 重建容器，保留 `/vol1/@appdata/<name>` 数据。返回 `{"ok":true,"from":"旧版本","to":"新版本","app":{...},"template":{...}}`；重启失败时带 `warning`。
+无请求体。使用已保存的 `template_inputs` 与模板当前 `version` 重新部署，更新 appcenter 版本与 manifest，随后 binary 应用 `systemctl restart oxapp-<name>.service`、Docker 应用若原本在运行则重新启动容器（`appcenter-cli start` / `oxctl-ctl.sh restart`），原本未启动则保持未启动；保留 `/vol1/@appdata/<name>` 数据。返回 `{"ok":true,"from":"旧版本","to":"新版本","app":{...},"template":{...}}`；重启失败时带 `warning`。
 
 ### DELETE `/api/templates/{id}`
 

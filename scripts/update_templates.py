@@ -103,6 +103,8 @@ def validate(tpl, fn):
         return errs
     if inst.get("type") not in ("binary", "docker"):
         errs.append("install.type 必须为 binary 或 docker")
+    if "auto_start" in inst and not isinstance(inst.get("auto_start"), bool):
+        errs.append("install.auto_start 必须为布尔值")
     if not inst.get("target"):
         errs.append("install.target 缺失")
     if inst.get("type") == "binary":

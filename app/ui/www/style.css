@@ -366,4 +366,5 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
 }
 .toast .tdot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:0 0 auto}
 .toast.ok .tdot{background:var(--success)}
+.toast.warn .tdot{background:var(--warning)}
 .toast.err .tdot{background:var(--danger)}
