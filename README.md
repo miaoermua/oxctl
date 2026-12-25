@@ -37,6 +37,13 @@ oxctl-cli app-rm demo
 - [docs/apps.md](docs/apps.md)：应用注入（创建 / 更新 / 启停 / 移除、appcenter 落盘与路由）
 - [docs/systemd.md](docs/systemd.md)：systemd 服务管理、登记已有单元、oxctl 自身单元与安装卸载
 - [docs/cli.md](docs/cli.md)：`oxctl-cli` 子命令参考
+- [AGENT.md](AGENT.md)：维护者向：连接 fnOS、更新 oxctl 的流程与踩坑速查
+
+## 免责声明
+
+oxctl 以 **root** 权限运行，可直接管理 systemd 服务、向 appcenter / trim_sac 写入，并修改 `/etc/hosts` 与 nginx 配置。**能力越大，责任越大**：面板里的每一项操作都会真实作用于系统，请确认后再执行；因误操作或配置不当造成的后果由使用者自行承担。批量或删除类操作前建议先备份重要数据。
+
+首次打开面板会弹出免责声明，确认后不再打扰；之后可在仪表板「运行权限 · 免责声明」处再次查看。
 
 ## 许可证
 
