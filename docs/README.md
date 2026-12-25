@@ -1,6 +1,6 @@
 # OxCtl 文档
 
-OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不经过 fpk / fnpack / 应用中心。后端为纯 Python 3 标准库实现（`app/server/oxctl.py`），不依赖第三方包；除应用模板的版本检查与部署会访问上游发布源外，不发起外部网络请求。前端为纯原生 HTML/CSS/JS，以 fnOS 桌面微应用（iframe）方式内嵌打开。
+OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不经过 fpk / fnpack / 应用中心。整体按与 fnOS 原生应用相似的方式构建（应用中心登记 + 桌面图标 + iframe 展示）；原生应用通常需要下载并携带各自的运行时依赖，而 OxCtl 直接依赖系统内置的 python3 标准库（`app/server/oxctl.py`），无需额外下载依赖；除应用模板的版本检查与部署会访问上游发布源外，不发起外部网络请求。前端为纯原生 HTML/CSS/JS，以 fnOS 原生应用 iframe 形式展示。
 
 ## 文档索引
 
@@ -38,6 +38,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 ## 运行环境
 
 - 目标系统：fnOS（x86），需要 root 运行。
+- Python 运行时：直接使用系统内置的 `python3` 及其标准库，无需 pip、虚拟环境或额外下载依赖。
 - 依赖系统命令：`systemctl`、`journalctl`、`su`、`psql`（postgres 用户，应用注入写 appcenter 用）、`getent` / `groupadd` / `useradd` / `usermod` / `setfacl`（应用注入建用户用）、`resolvectl`（可选）。
 - 宿主 nginx：`/usr/trim/nginx`，配置目录 `/usr/trim/nginx/conf/conf.d`，并需要把配置追加进 `/usr/trim/share/.restore/ng.conf.zip`（fnOS 重启 nginx 会按此包还原配置，包内条目为加密存储，只能追加不能读取重写）。
 
