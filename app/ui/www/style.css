@@ -45,10 +45,12 @@ a{color:var(--brand);text-decoration:none}
 ::-webkit-scrollbar-thumb{background:var(--fill2);border-radius:4px}
 ::-webkit-scrollbar-track{background:transparent}
 
-/* ---------- 骨架：完全对齐fnOS原生应用（/vm/overview 实测值） ----------
+/* ---------- 骨架：完全对齐fnOS原生应用（系统设置 / 应用中心实测值） ----------
    .app         -> flex size-full bg-app            (#f3f3f3)
    .side        -> aside w-[220px] px-2 pt-2 gap-px  (220px, padding 8px 8px 0, gap 1px)
-   .nav-item    -> rounded-md p-2 font-semibold 16px，激活态 bg-bg-1 + text-primary
+   .nav-item    -> rounded-md p-2 h-[36px] gap-tight text-base font-[500]
+                   (36px 高, 内边距 8px, 圆角 6px, 间距 8px, 14px/20px, 字重 500)
+                   激活态 bg-bg-1 + text-primary，图标为原生 24×24 实心 SVG、显示 16px
    .main        -> flex-1 pb-2 pr-2 min-w-0         (右侧/底部各 8px 留白)
    .surface     -> size-full overflow-hidden rounded-xl bg-bg-1 (12px 圆角 + 细边框)
    ----------------------------------------------------------------------------- */
@@ -59,14 +61,14 @@ a{color:var(--brand);text-decoration:none}
 }
 .nav{display:flex;flex-direction:column;gap:1px}
 .nav-item{
-  display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:0 8px;
+  display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:8px;
   border:0;background:transparent;color:var(--text1);border-radius:6px;
-  font-size:16px;font-weight:600;line-height:24px;cursor:pointer;text-align:left;
+  font-size:14px;font-weight:500;line-height:20px;cursor:pointer;text-align:left;
   transition:background .15s,color .15s;
 }
-.nav-item svg{width:18px;height:18px;flex:0 0 auto}
+.nav-item svg{width:16px;height:16px;flex:0 0 auto}
 .nav-item:hover{background:var(--bg1);color:var(--text0)}
-.nav-item.active{background:var(--bg1);color:var(--brand);font-weight:600}
+.nav-item.active{background:var(--bg1);color:var(--brand);font-weight:500}
 .nav-item.active svg{opacity:1}
 
 .main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 8px 8px 0}
