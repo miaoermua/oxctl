@@ -76,6 +76,7 @@
             <div class="item"><div class="k">本地地址</div><div class="v">http://127.0.0.1:16767</div></div>
             <div class="item"><div class="k">桌面内路由</div><div class="v">/oxctl/</div></div>
             <div class="item"><div class="k">数据目录</div><div class="v" id="d-datadir">—</div></div>
+            <div class="item"><div class="k">运行权限</div><div class="v">root · <button class="linkbtn" id="btn-show-disc" type="button">免责声明</button></div></div>
           </div>
         </div>
       </section>
@@ -224,6 +225,29 @@
       <button class="btn sm ghost" id="btn-log-close">关闭</button>
     </div>
     <div class="mbody"><pre id="log-body">—</pre></div>
+  </div>
+</div>
+
+<!-- 免责声明（对齐fnOS Semi Modal） -->
+<div class="dmodal-layer" id="disc-modal" aria-hidden="true">
+  <div class="dmodal-mask"></div>
+  <div class="dmodal-wrap">
+    <div class="dmodal" role="dialog" aria-modal="true" aria-labelledby="disc-title">
+      <div class="dmodal-head">
+        <h5 class="dmodal-title" id="disc-title">免责声明</h5>
+        <button class="dmodal-close" id="disc-close" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" focusable="false" aria-hidden="true"><path d="M17.66 19.78a1.5 1.5 0 0 0 2.12-2.12L14.12 12l5.66-5.66a1.5 1.5 0 0 0-2.12-2.12L12 9.88 6.34 4.22a1.5 1.5 0 1 0-2.12 2.12L9.88 12l-5.66 5.66a1.5 1.5 0 0 0 2.12 2.12L12 14.12l5.66 5.66Z" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <div class="dmodal-body">
+        <p>oxctl 以 <b>root</b> 权限运行，可直接管理系统服务、应用注入、<code>/etc/hosts</code> 与 nginx 配置。</p>
+        <p><b>能力越大，责任越大。</b>面板中的每一项操作都会真实作用于系统，请谨慎确认后再执行；因误操作或配置不当造成的影响由使用者自行承担。</p>
+        <div class="disc-tip"><span class="dot amber"></span><span>建议在执行批量或删除类操作前备份重要数据。</span></div>
+      </div>
+      <div class="dmodal-foot">
+        <button class="btn primary" id="disc-ok" type="button">我已知晓</button>
+      </div>
+    </div>
   </div>
 </div>
 

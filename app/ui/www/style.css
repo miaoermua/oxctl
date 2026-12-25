@@ -15,6 +15,7 @@
   /* 与 fnOS 官方 --font-family-regular-zh-cn 完全一致（index-jY-tx2YL.css） */
   --sans:"PingFang SC","SF Pro Text","Helvetica Neue","Helvetica","Arial",sans-serif;
   --radius:12px; --radius-s:8px; --radius-xs:6px;
+  --overlay:rgba(255,255,255,.7);
 }
 html[data-theme=dark]{
   --brand:#3388ff; --brand-hover:#66a8ff; --brand-active:#99c7ff; --brand-light:rgba(51,136,255,.18);
@@ -28,6 +29,7 @@ html[data-theme=dark]{
   --shadow-1:0 2px 4px rgba(0,0,0,.3),0 0 1px rgba(0,0,0,.4);
   --shadow-2:0px 12px 42px -4px rgba(0,0,0,.5),0px 8px 18px -6px rgba(0,0,0,.4);
   --shadow-elevated:0px 10px 20px 0px rgba(0,0,0,.35),0px 10px 40px 0px rgba(0,0,0,.35);
+  --overlay:rgba(0,0,0,.6);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -307,6 +309,42 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
   font-family:var(--mono);font-size:12px;line-height:18px;color:var(--text1);
   white-space:pre-wrap;word-break:break-all;
 }
+
+/* 免责声明弹窗（对齐fnOS Semi Modal：12px 圆角 / 24px 内边距 / 18px 标题 / 白系遮罩） */
+.linkbtn{border:0;background:transparent;padding:0;font-family:var(--sans);font-size:14px;line-height:20px;color:var(--brand);cursor:pointer}
+.linkbtn:hover{text-decoration:underline}
+.dmodal-layer{position:fixed;inset:0;z-index:100;display:none}
+.dmodal-layer.show{display:block}
+.dmodal-mask{position:fixed;inset:0;background:var(--overlay);animation:dmask .09s ease}
+.dmodal-wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
+.dmodal{
+  position:relative;width:100%;max-width:480px;padding:0 24px;
+  background:var(--bg1);border:1px solid var(--card-border);border-radius:12px;
+  box-shadow:var(--shadow-elevated);animation:dpop .12s cubic-bezier(.215,.61,.355,1);
+}
+@keyframes dmask{from{opacity:0}to{opacity:1}}
+@keyframes dpop{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
+.dmodal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:24px 0 8px}
+.dmodal-title{margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--text0);font-family:var(--sans)}
+.dmodal-close{
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:28px;height:28px;padding:4px;margin:-2px -4px 0 0;border:0;border-radius:6px;
+  background:transparent;color:var(--text1);cursor:pointer;transition:background .15s,color .15s;
+}
+.dmodal-close:hover{background:var(--fill1);color:var(--text0)}
+.dmodal-close svg{width:16px;height:16px}
+.dmodal-body{margin:16px 0 0;color:var(--text0);font-size:14px;line-height:20px}
+.dmodal-body p{margin:0 0 12px}
+.dmodal-body p:last-child{margin-bottom:0}
+.dmodal-body code{font-family:var(--mono);font-size:12px;line-height:16px;background:var(--fill0);border-radius:4px;padding:1px 5px;color:var(--text1)}
+.dmodal-body b{font-weight:600}
+.disc-tip{
+  display:flex;align-items:flex-start;gap:8px;margin-top:16px;padding:10px 12px;
+  background:var(--fill0);border-radius:var(--radius-s);color:var(--text1);font-size:14px;line-height:20px;
+}
+.disc-tip .dot{margin-top:6px}
+.dmodal-foot{display:flex;justify-content:flex-end;gap:12px;margin:24px 0}
+.dmodal-foot .btn{min-width:88px}
 
 /* Toast（Semi 风格：白卡 + 彩色状态点） */
 #toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}

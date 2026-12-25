@@ -6,6 +6,7 @@ fnOS 的本地底层组件管理面板：**直接命令注入**，不走 fpk / f
 - nginx 注入 `/oxctl/`（面板）与 `/oxapp/<name>/`（oxctl 托管的三方应用），均反代到 `/run/oxctl/oxctl.sock`
 - 管理 systemd 服务、三方应用注入（静态目录 / 反向代理 + 自动建 unit）、遥测与更新拦截（/etc/hosts + 定时器）
 - 仪表板展示本机系统环境（不做资源占用采样）；状态同步走原生 WebSocket（`/oxctl/websocket?type=main`，与 fnOS 官方同协议），无轮询与手动刷新
+- 首次打开显示免责声明弹窗（对齐 fnOS Semi Modal），提示 oxctl 以 root 权限运行；可在仪表板「运行权限」处再次查看
 - 仅用系统自带 python3 标准库，无第三方依赖
 
 ## 部署

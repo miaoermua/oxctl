@@ -51,6 +51,27 @@
   applyTheme();
   setInterval(applyTheme, 2000);
 
+  // ---------- 免责声明 ----------
+  var DISC_KEY = 'oxctl_disclaimer_v1';
+  function showDisclaimer() {
+    var m = $('disc-modal');
+    if (!m) return;
+    m.classList.add('show');
+    m.setAttribute('aria-hidden', 'false');
+    setTimeout(function () { if ($('disc-ok')) $('disc-ok').focus(); }, 30);
+  }
+  function closeDisclaimer() {
+    var m = $('disc-modal');
+    if (!m || !m.classList.contains('show')) return;
+    m.classList.remove('show');
+    m.setAttribute('aria-hidden', 'true');
+    try { localStorage.setItem(DISC_KEY, '1'); } catch (e) { /* ignore */ }
+  }
+  function initDisclaimer() {
+    try { if (!localStorage.getItem(DISC_KEY)) showDisclaimer(); }
+    catch (e) { showDisclaimer(); }
+  }
+
   function toast(msg, type) {
     var t = document.createElement('div');
     t.className = 'toast ' + (type || '');
@@ -506,6 +527,16 @@
     connectWs(true);
   };
   $('tok-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('btn-tok').click(); });
+  // 免责声明交互
+  $('disc-ok').onclick = closeDisclaimer;
+  $('disc-close').onclick = closeDisclaimer;
+  $('disc-modal').addEventListener('click', function (e) {
+    if (e.target === $('disc-modal') || e.target.classList.contains('dmodal-wrap') || e.target.classList.contains('dmodal-mask')) closeDisclaimer();
+  });
+  $('btn-show-disc').onclick = function (e) { if (e) e.preventDefault(); showDisclaimer(); };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeDisclaimer();
+  });
   // ---------- 实时通道：与 fnOS 官方 /websocket?type=main 同协议 ----------
   function connectWs(force) {
     if (S.ws && !force && (S.ws.readyState === 0 || S.ws.readyState === 1)) return;
@@ -553,5 +584,5 @@
   }, 15000);
 
   // init
-  load().then(function () { connectWs(); });
+  load().then(function () { connectWs(); initDisclaimer(); });
 })();
