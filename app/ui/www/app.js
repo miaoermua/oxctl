@@ -100,10 +100,11 @@
   // 注意：文件名带内容哈希，fnOS 前端升级后哈希变化时需同步更新此处；浅/深色按 data-theme 切换。
   var FN_ILL = {
     nodata: { light: '/assets/NoDataLight-CVVKLaiK-CVVKLaiK.svg', dark: '/assets/NoDataDark-ByuJ4E1m-ByuJ4E1m.svg' },
+    collect: { light: '/assets/NoCollectLight-DYK50VRY-DYK50VRY.svg', dark: '/assets/NoCollectDark-CGUvtE_V-CGUvtE_V.svg' },
     failed: { light: '/assets/LoadFailedLight-F_oHW3fw-F_oHW3fw.png', dark: '/assets/LoadFailedDark-CQkqR8cb-CQkqR8cb.png' }
   };
   function emptyIll(kind, html) {
-    var k = kind === 'failed' ? 'failed' : 'nodata';
+    var k = FN_ILL[kind] ? kind : 'nodata';
     return '<div class="empty empty-ill">' +
       '<img class="ill ill-light" src="' + FN_ILL[k].light + '" alt="" width="132" height="132">' +
       '<img class="ill ill-dark" src="' + FN_ILL[k].dark + '" alt="" width="132" height="132">' +
@@ -208,7 +209,7 @@
     var s = S.state, el = $('svc-list');
     if ($('svc-count')) $('svc-count').textContent = s.services.length;
     if (!s.services.length) {
-      el.innerHTML = emptyIll('nodata', '还没有服务。可添加托管服务或登记已有服务。');
+      el.innerHTML = emptyIll('collect', '还没有服务。可添加托管服务或登记已有服务。');
       return;
     }
     el.innerHTML = s.services.map(function (v) {
@@ -323,7 +324,7 @@
     var apps = s.apps || [];
     if ($('app-count')) $('app-count').textContent = apps.length;
     if (!apps.length) {
-      el.innerHTML = emptyIll('nodata', '还没有注入应用。点击上方「注入应用」添加。');
+      el.innerHTML = emptyIll('collect', '还没有注入应用。点击上方「注入应用」添加。');
       return;
     }
     el.innerHTML = apps.map(function (a) {
