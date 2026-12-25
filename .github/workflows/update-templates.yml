@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: update-app-templates
@@ -19,6 +18,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -29,18 +30,28 @@ jobs:
         id: bump
         run: python scripts/update_templates.py
 
-      - name: Open / update pull request
+      - name: Validate templates
         if: steps.bump.outputs.updated == 'true'
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: bot/update-app-templates
-          delete-branch: true
-          add-paths: app/templates
-          commit-message: "chore(templates): update app template versions"
-          title: "chore(templates): update app template versions"
-          body: |
-            ${{ steps.bump.outputs.summary }}
+        run: python scripts/update_templates.py --validate
 
-            ---
-            由 `scripts/update_templates.py` 在 GitHub Actions 中自动生成；合并后 oxctl 面板「应用」页即可检查并更新到新版本。
+      - name: Commit and push
+        if: steps.bump.outputs.updated == 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SUMMARY: ${{ steps.bump.outputs.summary }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/templates
+          if git diff --cached --quiet; then
+            echo "no template changes"
+            exit 0
+          fi
+          {
+            echo "chore(templates): update app template versions"
+            echo
+            printf '%s\n' "$SUMMARY"
+          } > /tmp/commit-msg.txt
+          git commit -F /tmp/commit-msg.txt
+          git pull --rebase origin "$DEFAULT_BRANCH"
+          git push origin "HEAD:$DEFAULT_BRANCH"

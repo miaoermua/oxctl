@@ -4,7 +4,7 @@
 """检查应用模板的上游版本并更新 app/templates/*.json。
 
 用法：
-  python scripts/update_templates.py            # 检查上游并写入新版本号（供 GitHub Actions 开 PR）
+  python scripts/update_templates.py            # 检查上游并写入新版本号（供 GitHub Actions 直接提交）
   python scripts/update_templates.py --validate # 只校验模板 JSON 结构
 
 仅使用 Python 标准库。

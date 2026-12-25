@@ -270,9 +270,10 @@ oxctl-cli tpl-rm peerbanhelper              # 卸载
 
 ## GitHub Actions 自动更新机器人
 
-- `.github/workflows/update-templates.yml`：每天 04:17（Asia/Shanghai）及手动触发，运行 `python scripts/update_templates.py`，查询每个模板的 `upstream` 最新版本；有更新时仅改写 `app/templates/*.json` 的 `version` 字段，并通过 `peter-evans/create-pull-request@v7` 创建/更新分支 `bot/update-app-templates` 的 PR（标题 `chore(templates): update app template versions`，PR 正文列出 `旧版本 → 新版本` 与检查失败项）。
+- `.github/workflows/update-templates.yml`：每天 04:17（Asia/Shanghai）及手动触发，运行 `python scripts/update_templates.py`，查询每个模板的 `upstream` 最新版本；有更新时仅改写 `app/templates/*.json` 的 `version` 字段，校验模板后由 `github-actions[bot]` 直接提交并推送到默认分支（提交信息为 `chore(templates): update app template versions`，正文列出 `旧版本 → 新版本` 与检查失败项），不再创建 PR。
 - 下载地址、镜像标签、校验文件均按 `{{version}}` 拼接，所以机器人只改版本号；`install.fetch` 中引用的新版本文件若上游命名规则变化，仍需人工改模板。
-- 若某个上游查询失败（限流、网络），该模板保留原版本并在 PR 正文「检查失败」中说明，其余模板照常更新。
+- 若某个上游查询失败（限流、网络），该模板保留原版本并在提交正文「检查失败」中说明，其余模板照常更新。
+- 直接推送要求默认分支允许 `github-actions[bot]` 推送（未被分支保护规则拦截）；由 `GITHUB_TOKEN` 推送的提交不会再次触发 `validate-templates.yml`，所以工作流内已先执行 `--validate`。
 - `.github/workflows/validate-templates.yml`：修改模板或脚本时校验所有模板 JSON 结构、变量名、路径，并做 `py_compile` 与 `bash -n`。
 - 本地演练：`python scripts/update_templates.py --validate` 或 `python scripts/update_templates.py`（未变化时不改文件）。
 
