@@ -62,28 +62,20 @@
         </div>
       </div>
 
-      <!-- ============ 仪表板（系统环境） ============ -->
+      <!-- ============ 仪表板（只显示数量与环境） ============ -->
       <section class="panel active" id="panel-dashboard">
-        <div class="card flat">
-          <h2>系统环境</h2>
-          <div class="kv">
-            <div class="item"><div class="k">主机名</div><div class="v" id="d-host">—</div></div>
-            <div class="item"><div class="k">内核版本</div><div class="v" id="d-kernel">—</div></div>
-            <div class="item"><div class="k">系统版本</div><div class="v" id="d-os">—</div></div>
-            <div class="item"><div class="k">CPU 架构</div><div class="v" id="d-arch">—</div></div>
-            <div class="item"><div class="k">fnOS 版本</div><div class="v" id="d-trim">—</div></div>
-            <div class="item"><div class="k">本机运行时间</div><div class="v" id="d-uptime">—</div></div>
-            <div class="item"><div class="k">本机时间</div><div class="v" id="d-time">—</div></div>
-          </div>
+        <div class="stats">
+          <div class="stat"><div class="k">Systemd 服务</div><div class="v" id="d-systemd">—</div></div>
+          <div class="stat"><div class="k">oxctl 接管</div><div class="v" id="d-managed">—</div></div>
+          <div class="stat"><div class="k">Docker Compose</div><div class="v" id="d-compose">—</div></div>
+          <div class="stat"><div class="k">Native 应用</div><div class="v" id="d-native">—</div></div>
         </div>
-        <div class="card">
-          <h2>运行状态</h2>
+        <div class="card flat">
+          <h2>系统</h2>
           <div class="kv">
-            <div class="item"><div class="k">实时通道</div><div class="v" id="d-ws"><span class="dot amber"></span>连接中</div></div>
-            <div class="item"><div class="k">版本</div><div class="v" id="d-ver">—</div></div>
-            <div class="item"><div class="k">访问地址</div><div class="v">http://127.0.0.1:16767/oxctl/</div></div>
-            <div class="item"><div class="k">数据目录</div><div class="v" id="d-datadir">—</div></div>
-            <div class="item"><div class="k">运行权限</div><div class="v">root · <button class="linkbtn" id="btn-show-disc" type="button">免责声明</button></div></div>
+            <div class="item"><div class="k">fnOS 版本</div><div class="v" id="d-trim">—</div></div>
+            <div class="item"><div class="k">Linux 内核</div><div class="v" id="d-kernel">—</div></div>
+            <div class="item"><div class="k">系统</div><div class="v" id="d-os">—</div></div>
           </div>
         </div>
       </section>
