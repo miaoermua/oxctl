@@ -6,7 +6,7 @@
 
 | 项 | 说明 |
 | --- | --- |
-| `OXCTL_DATA` | 指定数据目录（读取其中 `api.token`）；未设置时依次尝试 `/vol*/@appdata/oxctl`、`/var/lib/oxctl`（旧版兼容） |
+| `OXCTL_DATA` | 指定数据目录（读取其中 `api.token`）；未设置时依次尝试 `/var/lib/oxctl`、`/vol*/@appdata/oxctl` |
 | `OXCTL_URL` | API 基址，默认 `http://127.0.0.1:16767` |
 | 请求头 | 自动带 `X-OxCtl-Token: <token>` 与 `X-OxCtl-Actor: ai`（写操作历史 `actor` 记为 `ai`） |
 | curl 参数 | `--noproxy '*'`、`-m 30`（`help` 为 `-m 15`） |

@@ -3,11 +3,10 @@ Description=OxCtl - fnOS local system component manager
 Documentation=https://github.com/miaoermua/oxctl
 After=network.target
 Wants=network.target
-RequiresMountsFor=/vol1
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/oxctl/server/oxctl.py --data /vol1/@appdata/oxctl --appdest /usr/local/oxctl --www /usr/local/oxctl/www --socket /run/oxctl/oxctl.sock --tcp 127.0.0.1:16767
+ExecStart=/usr/bin/python3 /usr/local/oxctl/server/oxctl.py --data /var/lib/oxctl --appdest /usr/local/oxctl --www /usr/local/oxctl/www --socket /run/oxctl/oxctl.sock --tcp 127.0.0.1:16767
 Restart=always
 RestartSec=2
 RuntimeDirectory=oxctl

@@ -1,7 +1,7 @@
 #!/bin/bash
 # OxCtl 直接写入 fnOS 系统（不走 fpk / fnpack / appcenter）
 # 做五件事：
-#   1. 部署运行文件到 /usr/local/oxctl，数据目录 /vol1/@appdata/oxctl（飞牛应用数据目录，/var/apps/oxctl/var）
+#   1. 部署运行文件到 /usr/local/oxctl，数据目录 /var/lib/oxctl
 #   2. 写入原生 systemd 单元 /etc/systemd/system/oxctl.service 并启动
 #   3. 在 fnOS nginx conf.d 注入 /oxctl/ 反代（unix socket），并登记进
 #      /usr/trim/share/.restore/ng.conf.zip（fnOS 重启 nginx 时会用该包还原配置）
@@ -13,15 +13,10 @@ if [ "$(id -u)" != "0" ]; then
     echo "install.sh 需要 root 权限（请用 sudo 运行）" >&2
     exit 1
 fi
-if ! grep -qs ' /vol1 ' /proc/mounts; then
-    echo "install.sh 需要 /vol1 已挂载（数据目录 ${DATA}）" >&2
-    exit 1
-fi
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 PREFIX=/usr/local/oxctl
-DATA=/vol1/@appdata/oxctl
-LEGACY_DATA=/var/lib/oxctl
+DATA=/var/lib/oxctl
 UNIT=/etc/systemd/system/oxctl.service
 NGINX_BIN=/usr/trim/nginx/sbin/nginx
 NGINX_CONF_DIR=/usr/trim/nginx/conf/conf.d
@@ -44,11 +39,6 @@ if [ -d "${SRC}/app/templates" ]; then
     for f in "${SRC}/app/templates/"*.json; do
         [ -f "${f}" ] && install -m 0644 "${f}" "${PREFIX}/templates/$(basename "${f}")"
     done
-fi
-# 旧版数据目录 /var/lib/oxctl -> 飞牛应用数据目录：首次升级时自动迁移，旧目录保留作备份
-if [ -f "${LEGACY_DATA}/state.json" ] && [ ! -f "${DATA}/state.json" ]; then
-    cp -a "${LEGACY_DATA}/." "${DATA}/"
-    echo "已迁移旧数据 ${LEGACY_DATA} -> ${DATA}（旧目录保留）"
 fi
 chmod 700 "${DATA}"
 if [ -f "${SRC}/app/ui/www/favicon.ico" ]; then

@@ -5,20 +5,17 @@
 # 以下三类“oxctl 装的东西”默认保留，会在终端里逐项询问（回车 = 保留）：
 #   1. 注入的三方应用（桌面入口、appcenter 记录、/var/apps 目录、oxapp-*.service）
 #   2. 「系统服务」页创建的 oxctl-*.service 单元
-#   3. 数据目录 /vol1/@appdata/oxctl（旧版为 /var/lib/oxctl）与应用数据（@appdata）
+#   3. 数据目录 /var/lib/oxctl 与应用数据（@appdata）
 #
 # 非交互环境（stdin 不是终端）不询问，直接按默认值（全部保留）执行；也可用参数预设：
 #   --clean-apps      清理注入的三方应用
 #   --clean-services  清理「系统服务」页创建的 oxctl-*.service
-#   --purge           删除 /vol1/@appdata/oxctl（及旧版 /var/lib/oxctl）与 @appdata（oxctl 及被清理应用的数据）
+#   --purge           删除 /var/lib/oxctl 与 @appdata（oxctl 及被清理应用的数据）
 set -euo pipefail
 if [ "$(id -u)" != "0" ]; then
     echo "uninstall.sh 需要 root 权限" >&2
     exit 1
 fi
-
-DATA=/vol1/@appdata/oxctl
-LEGACY_DATA=/var/lib/oxctl
 
 CLEAN_APPS=0
 CLEAN_SERVICES=0
@@ -56,22 +53,18 @@ fi
 if [ "${CLEAN_SERVICES}" != "1" ] && ask_yn "清理「系统服务」页创建的 oxctl-*.service 单元？"; then
     CLEAN_SERVICES=1
 fi
-if [ "${PURGE}" != "1" ] && ask_yn "删除数据目录 ${DATA}（及旧版 ${LEGACY_DATA}）与应用数据（@appdata）？"; then
+if [ "${PURGE}" != "1" ] && ask_yn "删除数据目录 /var/lib/oxctl 与应用数据（@appdata）？"; then
     PURGE=1
 fi
 
 # 从 state.json 读取 oxctl 建过的应用 / 服务（只输出合法标识，避免路径或 SQL 注入）
 state_list() { # state_list apps | app_units | services
-    local sf=""
-    for f in "${DATA}/state.json" "${LEGACY_DATA}/state.json"; do
-        if [ -f "${f}" ]; then sf="${f}"; break; fi
-    done
-    [ -n "${sf}" ] || return 0
-    python3 - "$1" "${sf}" <<'PY' 2>/dev/null || true
+    [ -f /var/lib/oxctl/state.json ] || return 0
+    python3 - "$1" <<'PY' 2>/dev/null || true
 import json, re, sys
 mode = sys.argv[1]
 try:
-    d = json.load(open(sys.argv[2], encoding="utf-8"))
+    d = json.load(open("/var/lib/oxctl/state.json", encoding="utf-8"))
 except Exception:
     sys.exit(0)
 name_re = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
@@ -178,7 +171,7 @@ fi
 rm -rf /usr/local/oxctl
 rm -f /usr/local/bin/oxctl-cli
 if [ "${PURGE}" = "1" ]; then
-    rm -rf "${DATA}" "${LEGACY_DATA}"
+    rm -rf /var/lib/oxctl
 fi
 
 echo "---- 卸载结果 ----"
@@ -193,5 +186,5 @@ if [ "${CLEAN_SERVICES}" = "1" ]; then
 else
     echo "oxctl 创建的服务：保留（${#SVC_UNITS[@]} 个；unit 文件仍在，重装后重新纳入管理）"
 fi
-echo "数据目录 ${DATA}：$([ "${PURGE}" = "1" ] && echo 已删除 || echo 保留)"
+echo "数据目录 /var/lib/oxctl：$([ "${PURGE}" = "1" ] && echo 已删除 || echo 保留)"
 echo "OxCtl 已卸载"

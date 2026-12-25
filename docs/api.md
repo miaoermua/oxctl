@@ -16,7 +16,7 @@
 | 查询参数 | `?token=<token>` |
 | Cookie | `Cookie: oxctl_token=<token>` |
 
-- token 位于 `/vol1/@appdata/oxctl/api.token`（`oxctl-cli` 自动读取）。
+- token 位于 `/var/lib/oxctl/api.token`（`oxctl-cli` 自动读取）。
 - unix socket 请求（`server.is_unix = True`）始终视为已认证，因此经 nginx 的 `/oxctl/` 面板无需 token。
 - 未认证统一返回 `401 {"ok": false, "error": "unauthorized"}`；GET 请求额外带 `"hint": "需要 X-OxCtl-Token 请求头或 ?token="`。
 - token 比较使用 `secrets.compare_digest`。
@@ -98,8 +98,8 @@
 | --- | --- |
 | 本地地址 `http://127.0.0.1:16767` | 本机 TCP 入口（见「认证」） |
 | 桌面内路由 `/oxctl/` | nginx 注入的 unix socket 入口 |
-| 访问令牌（`X-OxCtl-Token`） | `GET /api/state` 的 `app.api_token`，即 `/vol1/@appdata/oxctl/api.token`；「复制令牌」按钮写入剪贴板，前端也会存入 `localStorage.oxctl_token` 并随请求头 `X-OxCtl-Token` 发送（401 时弹出令牌输入框） |
-| 数据目录（本地） | `GET /api/state` 的 `app.data_dir`（默认 `/vol1/@appdata/oxctl`） |
+| 访问令牌（`X-OxCtl-Token`） | `GET /api/state` 的 `app.api_token`，即 `/var/lib/oxctl/api.token`；「复制令牌」按钮写入剪贴板，前端也会存入 `localStorage.oxctl_token` 并随请求头 `X-OxCtl-Token` 发送（401 时弹出令牌输入框） |
+| 数据目录（本地） | `GET /api/state` 的 `app.data_dir`（默认 `/var/lib/oxctl`） |
 | 「oxctl-cli 用法」代码块 | 静态示例文本（`renderApi` 中 `cli-help`），逐条对应 [cli.md](cli.md) 的子命令：`state`、`add`、`action`、`logs`、`rm`、`adopt`、`unadopt`、`guard`、`apps`、`app-add`、`app-action`、`app-rm`、`guard-get`、`help` |
 | 「curl 示例」代码块 | 3 个示例：`POST /api/services`、`POST /api/guard`、`GET /api/state`，均带 `X-OxCtl-Token` 头，见「systemd 服务接口」「拦截（guard）接口」及「示例：完整 curl 流程」 |
 | 「API 文档（`/api/help` 实时返回）」 | 点击「AI 接口」标签时实时 `GET /api/help`（免认证），展示后端自描述的 JSON（`auth`、`base`、`endpoints`、`cli`、`example_curl`） |
@@ -123,11 +123,11 @@
   "ok": true,
   "name": "oxctl",
   "version": "1.0.0",
-  "auth": "请求头 X-OxCtl-Token: <token>（token 位于 /vol1/@appdata/oxctl/api.token，或由 oxctl-cli 自动读取）；nginx 注入的 /oxctl/ 入口经 unix socket 免 token",
+  "auth": "请求头 X-OxCtl-Token: <token>（token 位于 /var/lib/oxctl/api.token，或由 oxctl-cli 自动读取）；nginx 注入的 /oxctl/ 入口经 unix socket 免 token",
   "base": "http://127.0.0.1:16767",
   "endpoints": [ {"method": "GET", "path": "/api/state", "desc": "总览：服务、拦截状态、外联快照"} ],
   "cli": "oxctl-cli state | add ...",
-  "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)' http://127.0.0.1:16767/api/state"
+  "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state"
 }
 ```
 
@@ -141,7 +141,7 @@
   "app": {
     "name": "oxctl",
     "version": "1.0.0",
-    "data_dir": "/vol1/@appdata/oxctl",
+    "data_dir": "/var/lib/oxctl",
     "appdest": "/usr/local/oxctl",
     "tcp": "127.0.0.1:16767",
     "socket": "/run/oxctl/oxctl.sock",
@@ -213,7 +213,7 @@
 行为：生成 `/etc/systemd/system/oxctl-<name>.service`（权限 0644）→ `daemon-reload` → 若 `enabled` 则 `enable` → `start` → 读取状态 → 写入 `state.json` 与历史记录（`service.create`）。
 
 ```bash
-curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   -H 'Content-Type: application/json' \
   -d '{"name":"demo","title":"演示服务","exec":"/usr/bin/sleep 3600","workdir":"/","user":"root","restart":"on-failure","enabled":true}' \
   http://127.0.0.1:16767/api/services
@@ -302,7 +302,7 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
 - 成功：`200 {"ok": true, "unit": "docker.service", "title": "Docker", "status": { ... }}`，写入历史 `adopt`。
 
 ```bash
-curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   -H 'Content-Type: application/json' \
   -d '{"unit":"docker.service","title":"Docker"}' \
   http://127.0.0.1:16767/api/adopt
@@ -360,19 +360,19 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
 
 ```bash
 # 反向代理本机端口
-curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   -H 'Content-Type: application/json' \
   -d '{"name":"demo","title":"Demo","target":"18081"}' \
   http://127.0.0.1:16767/api/apps
 
 # 静态目录
-curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   -H 'Content-Type: application/json' \
   -d '{"name":"docs","title":"Docs","static":"/opt/docs/www"}' \
   http://127.0.0.1:16767/api/apps
 
 # 自动创建托管单元
-curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   -H 'Content-Type: application/json' \
   -d '{"name":"svc","title":"自建服务","target":"18082","exec":"/usr/local/bin/myapp","restart":"always"}' \
   http://127.0.0.1:16767/api/apps
@@ -466,11 +466,11 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
   },
   "hosts_file": "/etc/hosts",
   "hosts_block": ["0.0.0.0 swl.fnnas.com"],
-  "hosts_backup": "/vol1/@appdata/oxctl/hosts.before-oxctl",
+  "hosts_backup": "/var/lib/oxctl/hosts.before-oxctl",
   "firewall": {
     "engine": "nftables", "table": "inet oxctl_guard",
     "applied": false, "reserved": true,
-    "plan_file": "/vol1/@appdata/oxctl/guard-firewall.nft",
+    "plan_file": "/var/lib/oxctl/guard-firewall.nft",
     "script": "table inet oxctl_guard { ... }"
   },
   "timers": {
@@ -534,7 +534,7 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /vol1/@appdata/oxctl/api.token)" \
 ## 示例：完整 curl 流程
 
 ```bash
-TOK=$(cat /vol1/@appdata/oxctl/api.token)
+TOK=$(cat /var/lib/oxctl/api.token)
 BASE=http://127.0.0.1:16767
 H=(-H "X-OxCtl-Token: $TOK" -H 'Content-Type: application/json')
 

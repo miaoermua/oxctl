@@ -2564,7 +2564,7 @@ def help_payload(ctx):
         "ok": True,
         "name": APP_NAME,
         "version": APP_VERSION,
-        "auth": "请求头 %s: <token>（token 位于 %s/api.token，或由 oxctl-cli 自动读取）；nginx 注入的 /oxctl/ 入口经 unix socket 免 token" % (TOKEN_HEADER, ctx.data_dir),
+        "auth": "请求头 %s: <token>（token 位于 /var/lib/oxctl/api.token，或由 oxctl-cli 自动读取）；nginx 注入的 /oxctl/ 入口经 unix socket 免 token" % TOKEN_HEADER,
         "base": "http://127.0.0.1:16767",
         "endpoints": [
             {"method": "GET", "path": "/api/state", "desc": "总览：服务、拦截状态、外联快照"},
@@ -2588,7 +2588,7 @@ def help_payload(ctx):
             {"method": "WS", "path": "/websocket?type=main", "desc": "原生 WebSocket 实时通知（同 fnOS 官方协议）：心跳 {\"req\":\"ping\"} -> {\"res\":\"pong\"}；变更推送 {\"notify\":[\"oxctl.state\"]}"},
         ],
         "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
-        "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat %s/api.token)' http://127.0.0.1:16767/api/state" % ctx.data_dir,
+        "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state",
     }
 
 
@@ -3125,7 +3125,7 @@ def _watch_docker_apps(ctx, stop_evt):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="/vol1/@appdata/oxctl", help="数据目录（默认飞牛应用数据目录 /vol1/@appdata/oxctl）")
+    ap.add_argument("--data", default="/var/lib/oxctl")
     ap.add_argument("--appdest", default="")
     ap.add_argument("--www", default="/usr/local/oxctl/www")
     ap.add_argument("--socket", default="/run/oxctl/oxctl.sock")

@@ -189,11 +189,10 @@ Description=OxCtl - fnOS local system component manager
 Documentation=https://github.com/miaoermua/oxctl
 After=network.target
 Wants=network.target
-RequiresMountsFor=/vol1
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/oxctl/server/oxctl.py --data /vol1/@appdata/oxctl --appdest /usr/local/oxctl --www /usr/local/oxctl/www --socket /run/oxctl/oxctl.sock --tcp 127.0.0.1:16767
+ExecStart=/usr/bin/python3 /usr/local/oxctl/server/oxctl.py --data /var/lib/oxctl --appdest /usr/local/oxctl --www /usr/local/oxctl/www --socket /run/oxctl/oxctl.sock --tcp 127.0.0.1:16767
 Restart=always
 RestartSec=2
 RuntimeDirectory=oxctl
@@ -207,17 +206,15 @@ WantedBy=multi-user.target
 
 - `RuntimeDirectory=oxctl` 由 systemd 创建 `/run/oxctl`，socket 文件 `/run/oxctl/oxctl.sock` 权限 0666。
 - 服务以 `root` 运行，`Restart=always`，异常退出 2 秒后自动拉起。
-- 数据目录为飞牛应用数据目录 `/vol1/@appdata/oxctl`（应用文件夹 `/var/apps/oxctl/var` 指向此处），`RequiresMountsFor=/vol1` 确保 `/vol1` 挂载完成后再启动，避免启动早期在根分区误建同名目录。
-- 旧版数据目录 `/var/lib/oxctl`：`install.sh` 首次升级时若新目录还没有 `state.json`，会把旧目录内容（含 `api.token`、`state.json`、`backup/` 等）复制到新目录，旧目录保留作备份；`oxctl-cli` 与 `uninstall.sh` 仍兼容旧目录。
 - `--tcp 127.0.0.1:16767` 只监听本机回环；若需局域网直连可自行改为 `0.0.0.0:16767`（需 token）。
 - 进程收到 `SIGTERM`/`SIGINT` 时优雅关闭两个监听并删除 socket 文件。
-- 日志：`journalctl -u oxctl.service -n 100`；应用访问日志与异常另存于 `/vol1/@appdata/oxctl/oxctl.log`。
+- 日志：`journalctl -u oxctl.service -n 100`；应用访问日志与异常另存于 `/var/lib/oxctl/oxctl.log`。
 
 ### 安装（`sudo bash deploy/install.sh`）
 
 脚本要求 root，幂等，可重复执行（用于更新入口字段 / 路由）。步骤：
 
-1. **部署运行文件**：先确认 `/vol1` 已挂载（否则报错退出）；停止旧 `oxctl.service`；创建 `/usr/local/oxctl/{server,www,backup}`、`/vol1/@appdata/oxctl`（0700，即 `/var/apps/oxctl/var`）；若旧版 `/var/lib/oxctl/state.json` 存在且新目录尚无 `state.json`，自动 `cp -a` 迁移全部数据（旧目录保留作备份）；安装 `oxctl.py`（0755）与前端文件到 `/usr/local/oxctl/www`；若存在 `favicon.ico` 一并安装。
+1. **部署运行文件**：停止旧 `oxctl.service`；创建 `/usr/local/oxctl/{server,www,backup}`、`/var/lib/oxctl`（0700）；安装 `oxctl.py`（0755）与前端文件到 `/usr/local/oxctl/www`；若存在 `favicon.ico` 一并安装。
 2. **安装 systemd 单元**：复制 `deploy/oxctl.service` → `/etc/systemd/system/oxctl.service`，`daemon-reload`、`enable`、`restart`。
 3. **注入 nginx 路由**：
    - `deploy/oxctl.nginx.conf` → `/usr/trim/nginx/conf/conf.d/oxctl.conf`
@@ -237,7 +234,7 @@ WantedBy=multi-user.target
 | --- | --- |
 | `--clean-apps` | 一并清理注入的三方应用：桌面入口、appcenter 记录、`/var/apps/<name>` 等目录、`oxapp-*.service` 单元 |
 | `--clean-services` | 一并清理「系统服务」页创建的 `oxctl-*.service` 单元 |
-| `--purge` | 删除 oxctl 数据目录 `/vol1/@appdata/oxctl`（旧版 `/var/lib/oxctl`）与 `@appdata`（oxctl 自身以及被清理应用的数据目录） |
+| `--purge` | 删除 `/var/lib/oxctl` 与 `@appdata`（oxctl 自身以及被清理应用的数据目录） |
 
 步骤：
 
@@ -246,7 +243,7 @@ WantedBy=multi-user.target
 3. 若存在 `postgres` 用户：
    - `trim_sac.entry`：始终删除 `source IN ('oxctl','oxctl-app')` 或 `source='trim.app-center' AND app_name='oxctl'` 的行；选了清理应用时，再按 `app_name` 删除各应用的入口。
    - `appcenter`：始终删除 `app_name='oxctl'` 及其 `app_shortcut`、`app_open`、`app_service`、`app` 记录；选了清理应用时，再删除 `app_service.url LIKE '%/oxapp/%'` 的记录。
-4. 清理目录：始终清理 oxctl 自身的 `/var/apps_ui/oxctl`、`/var/log/apps/oxctl.log`、`/var/apps/oxctl`、`/vol1/@app{center,conf,home,meta,temp}/oxctl`；选了清理应用时，按 `/vol1/@appdata/oxctl/state.json` 里的 `apps` 逐个清理 `/var/apps/<name>`、`/var/apps_ui/<name>`、`/vol1/@app*/<name>` 与 `/var/log/apps/<name>.log`。
+4. 清理目录：始终清理 oxctl 自身的 `/var/apps_ui/oxctl`、`/var/log/apps/oxctl.log`、`/var/apps/oxctl`、`/vol1/@app{center,conf,home,meta,temp}/oxctl`；选了清理应用时，按 `/var/lib/oxctl/state.json` 里的 `apps` 逐个清理 `/var/apps/<name>`、`/var/apps_ui/<name>`、`/vol1/@app*/<name>` 与 `/var/log/apps/<name>.log`。
 5. 选了清理服务时，按 `state.json` 的 `services` 逐个 `disable --now` 并删除 `/etc/systemd/system/oxctl-*.service`；选了清理应用时，按 `apps[].own_unit` 停用并删除 `oxapp-*.service`。
 6. 删除 `/usr/local/oxctl`、`/usr/local/bin/oxctl-cli`。数据目录与 `@appdata` 默认保留，`--purge` 时删除。
 
@@ -258,6 +255,6 @@ WantedBy=multi-user.target
 systemctl status oxctl.service
 journalctl -u oxctl.service -n 100 --no-pager
 systemctl list-units 'oxctl-*' 'oxapp-*' --all
-cat /vol1/@appdata/oxctl/state.json
-cat /vol1/@appdata/oxctl/oxctl.log
+cat /var/lib/oxctl/state.json
+cat /var/lib/oxctl/oxctl.log
 ```

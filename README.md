@@ -19,7 +19,7 @@ sudo bash deploy/install.sh     # 幂等，可重复执行（更新入口字段/
 sudo bash deploy/uninstall.sh   # 卸载 oxctl 自身；注入的应用/自建服务/数据默认保留，终端逐项询问（--clean-apps --clean-services --purge 可预设）
 ```
 
-安装后文件：`/usr/local/oxctl`、`/vol1/@appdata/oxctl`（token、state.json）、`/etc/systemd/system/oxctl.service`、`/usr/local/bin/oxctl-cli`。
+安装后文件：`/usr/local/oxctl`、`/var/lib/oxctl`（token、state.json）、`/etc/systemd/system/oxctl.service`、`/usr/local/bin/oxctl-cli`。
 
 ## CLI
 
