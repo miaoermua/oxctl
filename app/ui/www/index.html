@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxctl · 本地服务与应用管理</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <!-- 左侧导航 -->
+  <aside class="side">
+    <nav class="nav">
+      <button class="nav-item active" data-tab="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        <span>仪表板</span>
+      </button>
+      <button class="nav-item" data-tab="services">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>
+        <span>系统服务</span>
+      </button>
+      <button class="nav-item" data-tab="apps">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M17 13v8M13 17h8"/></svg>
+        <span>应用注入</span>
+      </button>
+      <button class="nav-item" data-tab="guard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-2.9 8.3-7 9.5C7.9 19.3 5 15.4 5 11V6l7-3z"/><path d="M9.2 12.2l2 2 3.6-4"/></svg>
+        <span>隐私与更新</span>
+      </button>
+    </nav>
+  </aside>
+
+  <!-- 右侧主区（对齐fnOS原生：12px 圆角主面板 + 边框 + 8px 外留白） -->
+  <div class="main">
+   <div class="surface">
+    <header class="topbar">
+      <div>
+        <h1 id="tab-title">仪表板</h1>
+        <div class="sub" id="tab-sub">本机系统环境与 oxctl 运行状态</div>
+      </div>
+      <span class="sp"></span>
+    </header>
+
+    <div class="content">
+      <div class="card flat" id="tok">
+        <h2>需要访问令牌</h2>
+        <p class="hint">当前为直连模式（非fnOS统一网关）。令牌保存在数据目录 <code>api.token</code>（默认 <code>/var/lib/oxctl/api.token</code>）；从桌面图标打开时无需令牌。</p>
+        <div class="row">
+          <input id="tok-input" class="mono" placeholder="粘贴 api.token">
+          <button class="btn primary" id="btn-tok">保存并连接</button>
+        </div>
+      </div>
+
+      <!-- ============ 仪表板（系统环境） ============ -->
+      <section class="panel active" id="panel-dashboard">
+        <div class="card flat">
+          <h2>系统环境</h2>
+          <p class="hint">只读取本机静态环境信息，不做 CPU / 内存 / 磁盘占用采样。</p>
+          <div class="kv">
+            <div class="item"><div class="k">主机名</div><div class="v" id="d-host">—</div></div>
+            <div class="item"><div class="k">内核版本</div><div class="v" id="d-kernel">—</div></div>
+            <div class="item"><div class="k">系统版本</div><div class="v" id="d-os">—</div></div>
+            <div class="item"><div class="k">CPU 架构</div><div class="v" id="d-arch">—</div></div>
+            <div class="item"><div class="k">fnOS 版本</div><div class="v" id="d-trim">—</div></div>
+            <div class="item"><div class="k">本机运行时间</div><div class="v" id="d-uptime">—</div></div>
+            <div class="item"><div class="k">本机时间</div><div class="v" id="d-time">—</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>oxctl 运行状态</h2>
+          <p class="hint">实时通道与 fnOS 官方一致，走原生 WebSocket（<code>/websocket?type=main</code> 同协议），状态变更即时推送，无手动刷新。</p>
+          <div class="kv">
+            <div class="item"><div class="k">实时通道</div><div class="v" id="d-ws"><span class="dot amber"></span>连接中</div></div>
+            <div class="item"><div class="k">oxctl 版本</div><div class="v" id="d-ver">—</div></div>
+            <div class="item"><div class="k">本地地址</div><div class="v">http://127.0.0.1:16767</div></div>
+            <div class="item"><div class="k">桌面内路由</div><div class="v">/oxctl/</div></div>
+            <div class="item"><div class="k">数据目录</div><div class="v" id="d-datadir">—</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 系统服务 ============ -->
+      <section class="panel" id="panel-services">
+        <div class="stats">
+          <div class="stat"><div class="k">服务总数</div><div class="v" id="st-total">0</div><div class="d" id="st-total-d">—</div></div>
+          <div class="stat"><div class="k">运行中</div><div class="v" id="st-running">0</div><div class="d" id="st-running-d">—</div></div>
+          <div class="stat"><div class="k">已拦截域名</div><div class="v" id="st-domain">0</div><div class="d" id="st-domain-d">—</div></div>
+        </div>
+
+        <div class="toolbar">
+          <button class="btn primary" id="btn-show-add">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            添加服务
+          </button>
+          <button class="btn" id="btn-show-adopt">登记已有服务</button>
+          <span class="grow"></span>
+          <span class="tip">unit 文件：<code class="muted-code">/etc/systemd/system/oxctl-*.service</code></span>
+        </div>
+
+        <div class="card" id="add-card" style="display:none">
+          <h2>添加服务 <span class="tag primary">oxctl 托管</span></h2>
+          <p class="hint">填写后自动写入 systemd 单元文件、启用并启动；之后可在卡片上启停、看日志、删除。</p>
+          <div class="form-grid">
+            <div class="field col-3"><label>标识（name）</label><input id="f-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>显示名称</label><input id="f-title" placeholder="演示服务" autocomplete="off"></div>
+            <div class="field col-3"><label>运行用户</label><input id="f-user" class="mono" value="root" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-2"><label>重启策略</label>
+              <select id="f-restart">
+                <option value="on-failure">on-failure</option>
+                <option value="always">always</option>
+                <option value="on-abnormal">on-abnormal</option>
+                <option value="no">no</option>
+              </select>
+            </div>
+            <div class="field col-12"><label>执行命令 ExecStart（绝对路径）</label><input id="f-exec" class="mono" placeholder="/usr/bin/python3 /opt/hello.py" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-6"><label>工作目录 WorkingDirectory</label><input id="f-workdir" class="mono" value="/" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-6"><label>备注（可选）</label><input id="f-desc" placeholder="这个服务做什么" autocomplete="off"></div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="btn-create">创建并启动</button>
+            <button class="btn ghost" id="btn-cancel-add">取消</button>
+            <span class="tip muted" style="font-size:14px">也可以让 AI 调用 <code class="muted-code">oxctl-cli add …</code> 或 <code class="muted-code">POST /api/services</code></span>
+          </div>
+        </div>
+
+        <div class="card" id="adopt-card" style="display:none">
+          <h2>登记已有 systemd 单元 <span class="tag">仅显示，不修改系统</span></h2>
+          <p class="hint">把系统里已有的单元（如 <code>docker.service</code>、<code>ssh.service</code>）显示在列表中，仅做状态展示与启停。</p>
+          <div class="form-grid">
+            <div class="field col-4"><label>unit 名称</label><input id="f-unit" class="mono" placeholder="docker.service" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-5"><label>显示名称（可选）</label><input id="f-adopt-title" placeholder="Docker" autocomplete="off"></div>
+            <div class="field col-3" style="justify-content:flex-end"><button class="btn primary" id="btn-adopt">登记</button></div>
+          </div>
+        </div>
+
+        <div id="svc-list"></div>
+
+        <div class="card" style="margin-top:6px">
+          <h2>最近操作</h2>
+          <div class="hist" id="hist"></div>
+        </div>
+      </section>
+
+      <!-- ============ 应用注入（不走 fpk） ============ -->
+      <section class="panel" id="panel-apps">
+        <div class="card flat">
+          <h2>三方应用注入 <span class="tag primary">不走 fpk</span></h2>
+          <p class="hint">不走应用中心，图标、路由与页面都由 oxctl 托管。</p>
+          <div class="toolbar" style="margin-top:8px">
+            <button class="btn primary" id="btn-show-app-add">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              注入应用
+            </button>
+            <span class="grow"></span>
+            <span class="tip">入口来源：<code class="muted-code">trim.app-center</code> · 路由：<code class="muted-code">/oxapp/&lt;name&gt;/</code></span>
+          </div>
+        </div>
+
+        <div class="card" id="app-add-card" style="display:none">
+          <h2>注入三方应用 <span class="tag primary">oxctl 托管</span></h2>
+          <p class="hint">「目标地址」填本机应用端口（反向代理）；或者「静态目录」填绝对路径（直接托管静态页）。可选填启动命令，会自动生成 <code>oxapp-&lt;name&gt;.service</code> 并启动。</p>
+          <div class="form-grid">
+            <div class="field col-3"><label>标识（name）</label><input id="a-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-3"><label>显示名称</label><input id="a-title" placeholder="Demo 应用" autocomplete="off"></div>
+            <div class="field col-6"><label>目标地址（http://127.0.0.1:端口 或纯端口）</label><input id="a-target" class="mono" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>静态目录（可选，绝对路径）</label><input id="a-static" class="mono" placeholder="/opt/myapp/www" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>图标 URL（可选）</label><input id="a-icon" class="mono" placeholder="/oxctl/icon.png" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>关联 systemd 单元（可选）</label><input id="a-unit" class="mono" placeholder="oxctl-demo.service" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-8"><label>启动命令（可选；填写后自动创建 oxapp-&lt;name&gt;.service）</label><input id="a-exec" class="mono" placeholder="/usr/bin/python3 -m http.server 18080 --directory /opt/myapp/www" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>备注（可选）</label><input id="a-desc" placeholder="这个应用做什么" autocomplete="off"></div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="btn-app-create">注入并发布到桌面</button>
+            <button class="btn ghost" id="btn-app-cancel">取消</button>
+            <span class="tip muted" style="font-size:14px">也可以让 AI 调用 <code class="muted-code">oxctl-cli app-add …</code> 或 <code class="muted-code">POST /api/apps</code></span>
+          </div>
+        </div>
+
+        <div id="app-list"></div>
+      </section>
+
+      <!-- ============ 隐私与更新 ============ -->
+      <section class="panel" id="panel-guard">
+        <div class="card">
+          <h2>遥测与更新拦截</h2>
+          <p class="hint">通过 <code>/etc/hosts</code> 拦截后台外联，可随时一键还原。</p>
+          <div class="guard-list" id="guard-cards"></div>
+          <div class="form-actions">
+            <button class="btn" id="btn-guard-apply">重新应用 hosts</button>
+            <button class="btn danger" id="btn-guard-clear">全部关闭并还原</button>
+            <span class="muted" style="font-size:14px">修改立即生效，无需重启</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>当前拦截状态</h2>
+          <div class="kv">
+            <div class="item"><div class="k">/etc/hosts 拦截条目</div><div class="v small" id="st-hosts">—</div></div>
+            <div class="item"><div class="k">apt 每日定时器</div><div class="v small" id="st-timers">—</div></div>
+            <div class="item"><div class="k">最近应用时间</div><div class="v small" id="st-applied">—</div></div>
+            <div class="item"><div class="k">原文件备份</div><div class="v small" id="bak-path">—</div></div>
+          </div>
+          <hr class="divider">
+          <h2>当前外联连接（conntrack 快照）</h2>
+          <p class="hint" style="margin-bottom:4px">从 <code>/proc/net/nf_conntrack</code> 汇总的非内网目的地；拦截生效后，对应域名的新连接应消失（已有长连接需等超时或重启服务）。</p>
+          <pre class="code" id="st-conntrack">—</pre>
+        </div>
+      </section>
+    </div>
+   </div>
+  </div>
+</div>
+
+<!-- 日志模态 -->
+<div class="modal-bg" id="log-modal">
+  <div class="modal">
+    <div class="mhead">
+      <span class="dot" id="log-dot"></span>
+      <span class="mt" id="log-title">日志</span>
+      <span class="muted mono" id="log-unit" style="font-size:12px"></span>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="btn-log-reload">刷新</button>
+      <button class="btn sm ghost" id="btn-log-close">关闭</button>
+    </div>
+    <div class="mbody"><pre id="log-body">—</pre></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,1 +1,46 @@
 # oxctl
+
+fnOS 的本地底层组件管理面板：**直接命令注入**，不走 fpk / fnpack / 应用中心。
+
+- 作为 fnOS 桌面“微应用”嵌入打开（对齐官方 trim.vm / trim.security：`trim_sac.entry` 中 `open_type='iframe'` + `micro_app=true` + `url={"path":"/oxctl/"}`）
+- nginx 注入 `/oxctl/`（面板）与 `/oxapp/<name>/`（oxctl 托管的三方应用），均反代到 `/run/oxctl/oxctl.sock`
+- 管理 systemd 服务、三方应用注入（静态目录 / 反向代理 + 自动建 unit）、遥测与更新拦截（/etc/hosts + 定时器）
+- 仪表板展示本机系统环境（不做资源占用采样）；状态同步走原生 WebSocket（`/oxctl/websocket?type=main`，与 fnOS 官方同协议），无轮询与手动刷新
+- 仅用系统自带 python3 标准库，无第三方依赖
+
+## 部署
+
+```bash
+sudo bash deploy/install.sh     # 幂等，可重复执行（更新入口字段/路由）
+sudo bash deploy/uninstall.sh   # 卸载 oxctl 自身；注入的应用/自建服务/数据默认保留，终端逐项询问（--clean-apps --clean-services --purge 可预设）
+```
+
+安装后文件：`/usr/local/oxctl`、`/var/lib/oxctl`（token、state.json）、`/etc/systemd/system/oxctl.service`、`/usr/local/bin/oxctl-cli`。
+
+## CLI
+
+```bash
+oxctl-cli apps
+oxctl-cli app-add demo "演示应用" 18081
+oxctl-cli app-add site "静态站" --static=/srv/site
+oxctl-cli app-add svc "自建服务" 18082 --exec=/usr/local/bin/myapp --restart=always
+oxctl-cli app-action demo restart
+oxctl-cli app-rm demo
+```
+
+## 文档
+
+完整文档见 [docs/](docs/README.md)：
+
+- [docs/api.md](docs/api.md)：HTTP 接口、认证、WebSocket、拦截开关
+- [docs/apps.md](docs/apps.md)：应用注入（创建 / 更新 / 启停 / 移除、appcenter 落盘与路由）
+- [docs/systemd.md](docs/systemd.md)：systemd 服务管理、登记已有单元、oxctl 自身单元与安装卸载
+- [docs/cli.md](docs/cli.md)：`oxctl-cli` 子命令参考
+
+## 许可证
+
+本项目以 **GNU General Public License v3.0 或更高版本（GPL-3.0-or-later）** 发布，许可证全文见 [LICENSE](LICENSE)。
+
+Copyright (C) 2026 miaoermua
+
+可自由使用、修改与分发（含商业用途）；分发本程序或其修改版时，需保留许可证与版权声明，并以相同许可证开源对应源码。

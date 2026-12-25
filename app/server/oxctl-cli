@@ -1,0 +1,112 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 miaoermua
+# oxctl-cli —— 供 AI / 终端通过本地 API 操作 OxCtl
+# 直接注入部署：数据目录 /var/lib/oxctl，本地 API http://127.0.0.1:16767。
+# 可用 OXCTL_DATA / OXCTL_URL 覆盖。
+set -u
+if [ -n "${OXCTL_DATA:-}" ]; then DATA="${OXCTL_DATA}"; elif [ -d /var/lib/oxctl ]; then DATA=/var/lib/oxctl; else DATA="$(ls -d /vol*/@appdata/oxctl 2>/dev/null | head -1)"; fi
+TOK="$(cat "${DATA}/api.token" 2>/dev/null)"
+BASE="${OXCTL_URL:-http://127.0.0.1:16767}"
+H1="X-OxCtl-Token: ${TOK}"
+H2="Content-Type: application/json"
+H3="X-OxCtl-Actor: ai"
+
+if [ -z "${TOK}" ]; then
+  echo '{"ok":false,"error":"api.token not found; set OXCTL_DATA"}'
+  exit 1
+fi
+
+cmd="${1:-help}"
+shift 2>/dev/null || true
+
+post() { # post <path> <json>
+  printf '%s' "$2" | curl -s --noproxy '*' -m 30 -X POST -H "X-OxCtl-Token: ${TOK}" -H "Content-Type: application/json" -H "X-OxCtl-Actor: ai" --data-binary @- "${BASE}$1"
+}
+
+case "${cmd}" in
+  state)
+    curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/state"
+    ;;
+  guard-get)
+    curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/guard"
+    ;;
+  guard)
+    # guard <telemetry|update|docker> <on|off>
+    post "/api/guard" "$(python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2] in ("on","1","true","yes")}))' "$1" "${2:-on}")"
+    ;;
+  add)
+    # add <name> <exec...> [title] [workdir]   —— 以 --title= / --workdir= / --user= / --restart= / --desc= 传可选参数
+    name="$1"; shift
+    exec_cmd=""
+    title=""
+    workdir="/"
+    user="root"
+    restart="on-failure"
+    desc=""
+    for a in "$@"; do
+      case "$a" in
+        --title=*) title="${a#*=}" ;;
+        --workdir=*) workdir="${a#*=}" ;;
+        --user=*) user="${a#*=}" ;;
+        --restart=*) restart="${a#*=}" ;;
+        --desc=*) desc="${a#*=}" ;;
+        *) if [ -z "${exec_cmd}" ]; then exec_cmd="$a"; else exec_cmd="${exec_cmd} $a"; fi ;;
+      esac
+    done
+    post "/api/services" "$(python3 -c 'import json,sys
+print(json.dumps({"name":sys.argv[1],"exec":sys.argv[2],"title":sys.argv[3] or sys.argv[1],"workdir":sys.argv[4],"user":sys.argv[5],"restart":sys.argv[6],"desc":sys.argv[7]}))' "${name}" "${exec_cmd}" "${title}" "${workdir}" "${user}" "${restart}" "${desc}")"
+    ;;
+  action)
+    # action <name> <start|stop|restart|enable|disable>
+    post "/api/services/${1}/action" "$(python3 -c 'import json,sys; print(json.dumps({"action": sys.argv[1]}))' "${2:-restart}")"
+    ;;
+  rm)
+    curl -s --noproxy '*' -m 30 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/services/${1}"
+    ;;
+  logs)
+    curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/services/${1}/logs?lines=${2:-80}"
+    ;;
+  adopt)
+    post "/api/adopt" "$(python3 -c 'import json,sys; print(json.dumps({"unit":sys.argv[1],"title":sys.argv[2] if len(sys.argv)>2 else ""}))' "${1:-}" "${2:-}")"
+    ;;
+  unadopt)
+    curl -s --noproxy '*' -m 30 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/adopt/${1}"
+    ;;
+  apps)
+    curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/apps"
+    ;;
+  app-add)
+    # app-add <name> <title> [target|port] [--icon=] [--unit=] [--exec=] [--static=/abs/dir] [--desc=] [--workdir=] [--user=] [--restart=]
+    name="${1:-}"; shift || true
+    title="${1:-}"; shift || true
+    target=""
+    if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then target="$1"; shift; fi
+    icon=""; unit=""; exec_cmd=""; static_dir=""; desc=""; workdir="/"; user="root"; restart="on-failure"
+    for a in "$@"; do
+      case "$a" in
+        --icon=*) icon="${a#*=}" ;;
+        --unit=*) unit="${a#*=}" ;;
+        --exec=*) exec_cmd="${a#*=}" ;;
+        --static=*) static_dir="${a#*=}" ;;
+        --desc=*) desc="${a#*=}" ;;
+        --workdir=*) workdir="${a#*=}" ;;
+        --user=*) user="${a#*=}" ;;
+        --restart=*) restart="${a#*=}" ;;
+      esac
+    done
+    post "/api/apps" "$(python3 -c 'import json,sys
+print(json.dumps({"name":sys.argv[1],"title":sys.argv[2],"target":sys.argv[3],"icon":sys.argv[4],"unit":sys.argv[5],"exec":sys.argv[6],"static":sys.argv[7],"desc":sys.argv[8],"workdir":sys.argv[9],"user":sys.argv[10],"restart":sys.argv[11]}))' "${name}" "${title}" "${target}" "${icon}" "${unit}" "${exec_cmd}" "${static_dir}" "${desc}" "${workdir}" "${user}" "${restart}")"
+    ;;
+  app-action)
+    # app-action <name> <start|stop|restart|enable|disable>
+    post "/api/apps/${1:-}/action" "$(python3 -c 'import json,sys; print(json.dumps({"action": sys.argv[1]}))' "${2:-restart}")"
+    ;;
+  app-rm)
+    curl -s --noproxy '*' -m 30 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/apps/${1:-}"
+    ;;
+  help|*)
+    curl -s --noproxy '*' -m 15 "${BASE}/api/help"
+    ;;
+esac
+echo

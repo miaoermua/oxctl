@@ -1,0 +1,515 @@
+# HTTP 接口文档
+
+后端 `oxctl.py` 基于 `http.server.ThreadingHTTPServer`（TCP）与 `UnixStreamServer`（unix socket）实现，返回 JSON（`Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store`）。
+
+- 本地基址：`http://127.0.0.1:16767`（`deploy/oxctl.service` 启动参数为 `--tcp 127.0.0.1:16767`；代码默认值为 `0.0.0.0:16767`）
+- 经 nginx 注入访问：`http://<host>:5666/oxctl/`（反代到 unix socket，路径改写为 `/app/oxctl/`，后端自动剥离 `/app/oxctl` 前缀）
+- 所有路径同时兼容带 `/app/oxctl` 前缀（如 `/app/oxctl/api/state`）
+- 运行中可随时 `GET /api/help` 获取程序自带的接口清单
+
+## 认证
+
+| 方式 | 示例 |
+| --- | --- |
+| 请求头 | `X-OxCtl-Token: <token>` |
+| Authorization | `Authorization: Bearer <token>` 或 `Authorization: trim <token>` |
+| 查询参数 | `?token=<token>` |
+| Cookie | `Cookie: oxctl_token=<token>` |
+
+- token 位于 `/var/lib/oxctl/api.token`（`oxctl-cli` 自动读取）。
+- unix socket 请求（`server.is_unix = True`）始终视为已认证，因此经 nginx 的 `/oxctl/` 面板无需 token。
+- 未认证统一返回 `401 {"ok": false, "error": "unauthorized"}`；GET 请求额外带 `"hint": "需要 X-OxCtl-Token 请求头或 ?token="`。
+- token 比较使用 `secrets.compare_digest`。
+- 免认证接口：`GET /`、`/index.html`、`/app.js`、`/style.css`、`/icon.png`、`/favicon.ico`、`/api/health`、`/api/help`、`/oxapp/...`。
+
+## 通用约定
+
+- **请求体**：JSON 对象，大小上限 2 MiB；为空视为 `{}`；非法 JSON 或超限返回 `400 {"ok": false, "error": "invalid json body"}`。
+- **成功响应**：均带 `"ok": true`；业务失败为 `"ok": false` 并带 `"error"` 文本。
+- **状态码**：
+
+| 状态码 | 含义 |
+| --- | --- |
+| 200 | 成功（部分接口内部失败也会返回 200 并在 body 中带 `ok: false` 或 `warning`，见各接口说明） |
+| 400 | 参数非法 / 请求体非法 |
+| 401 | 未认证 |
+| 404 | 资源不存在 / 未知路径（`{"ok": false, "error": "unknown endpoint", "path": "..."}`） |
+| 405 | 方法不支持 |
+| 409 | 重名冲突（服务 / 单元已存在） |
+| 500 | 服务端执行失败 |
+| 502 | `/oxapp/` 反代上游错误（仅应用路由） |
+
+- **方法支持**：`GET`、`POST`、`DELETE`、`PUT`、`PATCH`、`HEAD`、`OPTIONS`（OPTIONS 返回 204，`Allow: GET, POST, DELETE, OPTIONS`）。
+- **实时广播**：任何返回状态码 `< 400` 的 `POST` / `DELETE` 执行完成后，都会向所有 WebSocket 客户端广播 `{"notify": ["oxctl.state"]}`。
+- **通用字段 `status`**（systemd 单元状态对象，来自 `systemctl show`）：
+
+```json
+{
+  "exists": true,
+  "load": "loaded",
+  "active": "active",
+  "sub": "running",
+  "enabled": "enabled",
+  "pid": 1234,
+  "restarts": 0,
+  "since": "Fri 2026-12-25 10:00:00 CST",
+  "exit_code": "0"
+}
+```
+
+  `exists=false` 时 `load` 为 `not-found`，其余字段为空/0。`enabled` 为 `UnitFileState`（如 `enabled`、`disabled`、`static`、空）。
+
+## 接口总览
+
+| 方法 | 路径 | 认证 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/health` | 否 | 健康检查 |
+| GET | `/api/help` | 否 | 接口/CLI 自描述 |
+| GET | `/api/state` | 是 | 全局总览 |
+| GET | `/api/services/{name}/logs?lines=80` | 是 | 服务 journalctl 日志 |
+| POST | `/api/services` | 是 | 新建 systemd 服务并启动 |
+| POST | `/api/services/{name}/action` | 是 | 服务启停/重启/启用/禁用/重载 |
+| DELETE | `/api/services/{name}` | 是 | 删除 oxctl 托管服务 |
+| POST | `/api/adopt` | 是 | 登记已有 systemd 单元 |
+| DELETE | `/api/adopt/{unit}` | 是 | 取消登记 |
+| GET | `/api/apps` | 是 | 已注入应用列表 |
+| POST | `/api/apps` | 是 | 注入/更新三方应用 |
+| POST | `/api/apps/{name}/action` | 是 | 应用关联单元的启停操作 |
+| DELETE | `/api/apps/{name}` | 是 | 移除注入应用 |
+| GET | `/api/guard` | 是 | 遥测/更新拦截状态 |
+| POST | `/api/guard` | 是 | 设置拦截开关并应用 |
+| POST | `/api/guard/apply` | 是 | 按当前开关重新应用（不修改开关） |
+| WS | `/websocket?type=main` | 是* | 原生 WebSocket 实时通知 |
+
+\* 经 nginx unix socket 访问时免 token；TCP 直连需 `?token=`（浏览器）或认证请求头。
+
+---
+
+## 面板「AI 接口」页对应内容
+
+前端「AI 接口」标签页（`index.html` 的 `#panel-api`，渲染逻辑在 `app.js` 的 `renderApi` / `loadHelp`）就是本文档与 [cli.md](cli.md) 的面板形态，各卡片对应关系如下：
+
+| 页面元素 | 数据来源 / 对应文档 |
+| --- | --- |
+| 本地地址 `http://127.0.0.1:16767` | 本机 TCP 入口（见「认证」） |
+| 桌面内路由 `/oxctl/` | nginx 注入的 unix socket 入口 |
+| 访问令牌（`X-OxCtl-Token`） | `GET /api/state` 的 `app.api_token`，即 `/var/lib/oxctl/api.token`；「复制令牌」按钮写入剪贴板，前端也会存入 `localStorage.oxctl_token` 并随请求头 `X-OxCtl-Token` 发送（401 时弹出令牌输入框） |
+| 数据目录（本地） | `GET /api/state` 的 `app.data_dir`（默认 `/var/lib/oxctl`） |
+| 「oxctl-cli 用法」代码块 | 静态示例文本（`renderApi` 中 `cli-help`），逐条对应 [cli.md](cli.md) 的子命令：`state`、`add`、`action`、`logs`、`rm`、`adopt`、`unadopt`、`guard`、`apps`、`app-add`、`app-action`、`app-rm`、`guard-get`、`help` |
+| 「curl 示例」代码块 | 3 个示例：`POST /api/services`、`POST /api/guard`、`GET /api/state`，均带 `X-OxCtl-Token` 头，见「systemd 服务接口」「拦截（guard）接口」及「示例：完整 curl 流程」 |
+| 「API 文档（`/api/help` 实时返回）」 | 点击「AI 接口」标签时实时 `GET /api/help`（免认证），展示后端自描述的 JSON（`auth`、`base`、`endpoints`、`cli`、`example_curl`） |
+
+注意：页面「oxctl-cli 用法」卡片里的 `oxctl-cli app-add demo Demo 8080 --title=演示` 只是展示文本，CLI 实际不解析 `--title=`，标题应写为第 2 个位置参数（`Demo`）；详见 [cli.md](cli.md#app-add)。
+
+## 基础接口
+
+### GET `/api/health`
+
+```json
+{"ok": true, "app": "oxctl", "version": "1.0.0"}
+```
+
+### GET `/api/help`
+
+返回帮助对象（免认证）：
+
+```json
+{
+  "ok": true,
+  "name": "oxctl",
+  "version": "1.0.0",
+  "auth": "请求头 X-OxCtl-Token: <token>（token 位于 /var/lib/oxctl/api.token，或由 oxctl-cli 自动读取）；nginx 注入的 /oxctl/ 入口经 unix socket 免 token",
+  "base": "http://127.0.0.1:16767",
+  "endpoints": [ {"method": "GET", "path": "/api/state", "desc": "总览：服务、拦截状态、外联快照"} ],
+  "cli": "oxctl-cli state | add ...",
+  "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state"
+}
+```
+
+### GET `/api/state`
+
+全局总览（前端 `app.js` 在页面初始化、每次操作完成后以及收到 WebSocket 状态通知时拉取）：
+
+```json
+{
+  "ok": true,
+  "app": {
+    "name": "oxctl",
+    "version": "1.0.0",
+    "data_dir": "/var/lib/oxctl",
+    "appdest": "/usr/local/oxctl",
+    "tcp": "127.0.0.1:16767",
+    "socket": "/run/oxctl/oxctl.sock",
+    "api_token": "<40位十六进制token>",
+    "route": "/oxctl/"
+  },
+  "system": {
+    "hostname": "fnos",
+    "kernel": "6.x.x-trim",
+    "arch": "x86_64",
+    "os": "Debian GNU/Linux 12 (bookworm)",
+    "trim_version": "1.x.x",
+    "uptime_sec": 123456,
+    "time": "2026-12-25 10:18:05"
+  },
+  "services": [ /* 见下文「services 列表元素」 */ ],
+  "apps": [ /* 见 apps.md「应用对象字段」 */ ],
+  "guard": { /* 见「guard 状态对象」 */ },
+  "history": [
+    {"ts": "2026-12-25 10:00:00", "action": "guard", "detail": "{...}", "actor": "ui"}
+  ]
+}
+```
+
+- `system.trim_version` 读取 `/usr/trim/etc/version`，`os` 读取 `/etc/os-release` 的 `PRETTY_NAME`，`uptime_sec` 读取 `/proc/uptime`。
+- `history` 只返回最近 20 条，按时间倒序（最新在前）。
+- `services` 列表元素（托管服务）：
+
+```json
+{
+  "name": "demo",
+  "unit": "oxctl-demo.service",
+  "title": "演示服务",
+  "desc": "",
+  "managed": true,
+  "exec": "/usr/bin/sleep 3600",
+  "workdir": "/",
+  "user": "root",
+  "restart": "on-failure",
+  "enabled_desired": true,
+  "file_exists": true,
+  "created_at": "2026-12-25 10:00:00",
+  "status": { /* unit_status 对象 */ }
+}
+```
+
+- 已登记的系统单元（`adopted`）元素额外带 `"adopted": true`、`"managed": false`，`name` 为去掉 `.service` 的单元名，`exec` 固定为 `"(systemd 单元由系统维护)"`，`workdir`/`user`/`restart` 为空串，`desc` 缺省为 `"已登记的系统服务"`。
+
+---
+
+## systemd 服务接口
+
+### POST `/api/services` — 新建服务
+
+请求体：
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `name` | string | 是 | — | 服务标识，会转小写；正则 `^[a-z0-9][a-z0-9_-]{0,31}$`（1–32 位小写字母/数字/`-`/`_`，字母或数字开头） |
+| `exec` | string | 是 | — | `ExecStart`，必须以 `/` 开头，最长 600 字符 |
+| `title` | string | 否 | 同 `name` | 显示名称，最长 80 字符 |
+| `desc` | string | 否 | `""` | 备注，最长 200 字符 |
+| `workdir` | string | 否 | `/` | `WorkingDirectory`，必须绝对路径 |
+| `user` | string | 否 | `root` | 运行用户，正则 `^[A-Za-z_][A-Za-z0-9_-]*$` |
+| `restart` | string | 否 | `on-failure` | 取值：`no`、`on-success`、`on-failure`、`on-abnormal`、`on-abort`、`always` |
+| `env` | object | 否 | `{}` | 环境变量键值对；键名需匹配 `^[A-Za-z_][A-Za-z0-9_]*$`，值中的换行替换为空格 |
+| `enabled` | bool | 否 | `true` | 是否 `systemctl enable` |
+
+行为：生成 `/etc/systemd/system/oxctl-<name>.service`（权限 0644）→ `daemon-reload` → 若 `enabled` 则 `enable` → `start` → 读取状态 → 写入 `state.json` 与历史记录（`service.create`）。
+
+```bash
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"demo","title":"演示服务","exec":"/usr/bin/sleep 3600","workdir":"/","user":"root","restart":"on-failure","enabled":true}' \
+  http://127.0.0.1:16767/api/services
+```
+
+响应（200）：
+
+```json
+{
+  "ok": true,
+  "service": {
+    "name": "demo",
+    "unit": "oxctl-demo.service",
+    "title": "演示服务",
+    "desc": "",
+    "exec": "/usr/bin/sleep 3600",
+    "workdir": "/",
+    "user": "root",
+    "restart": "on-failure",
+    "env": {},
+    "enabled": true,
+    "created_at": "2026-12-25 10:00:00"
+  },
+  "status": { /* unit_status 对象 */ },
+  "unit_file": "/etc/systemd/system/oxctl-demo.service",
+  "warning": "unit 已写入，但启动未成功：...",
+  "enable_warning": "..."
+}
+```
+
+- 即使启动失败仍返回 200 且 `ok: true`，并在 `warning` 中说明；`enable` 失败追加 `enable_warning`。
+- 冲突返回 409：同名服务已登记，或 `/etc/systemd/system/oxctl-<name>.service` 文件已存在。
+- 写入 unit 文件异常返回 500。
+- unit 文件模板见 [systemd.md](systemd.md#unit-文件模板)。
+
+### POST `/api/services/{name}/action` — 服务操作
+
+`{name}` 可以是服务 `name`，也可以是 unit 名（带或不带 `.service` 均可，匹配托管服务与已登记单元）。
+
+请求体：`{"action": "start"}`
+
+| action | 执行的 systemctl |
+| --- | --- |
+| `start` | `systemctl start <unit>` |
+| `stop` | `systemctl stop <unit>` |
+| `restart` | `systemctl restart <unit>` |
+| `enable` | `systemctl enable <unit>` |
+| `disable` | `systemctl disable <unit>` |
+| `reload` | `systemctl daemon-reload`（同样接受，但错误提示文案未列出） |
+
+响应：
+
+- 成功：`200 {"ok": true, "unit": "...", "action": "start", "status": { ... }}`
+- 命令返回非 0：`500 {"ok": false, "unit": "...", "action": "...", "status": {...}, "error": "..."}`
+- 未知 action：`400 {"ok": false, "error": "action 需为 start/stop/restart/enable/disable"}`
+- 未找到服务：`404 {"ok": false, "error": "未找到服务：<key>"}`
+
+每次调用都会写入历史（`service.<action>`）。
+
+### GET `/api/services/{name}/logs?lines=80` — 服务日志
+
+- `lines` 会被夹紧到 `5–500`，非数字按 80 处理。
+- 执行 `journalctl -u <unit> -n <lines> --no-pager -o short-iso`（超时 15 秒），输出截取末尾最多 30000 字符。
+- 响应：`200 {"ok": true, "unit": "...", "lines": 100, "log": "..."}`；无日志时 `log` 为 `"(暂无日志)"`。
+- `{name}` 同样支持 name / unit 名。未找到返回 404。
+
+### DELETE `/api/services/{name}` — 删除服务
+
+- 仅支持 oxctl 托管的服务：依次 `stop`、`disable`、删除 unit 文件、`daemon-reload`，并从 `state.json` 移除，写入历史 `service.delete`。
+- 已登记的系统服务（adopted）返回 `400 {"ok": false, "error": "登记的系统服务请用 /api/adopt/{unit} 取消登记，不会改动系统单元"}`。
+- 删除 unit 文件失败返回 500。
+- 成功：`200 {"ok": true, "unit": "...", "removed": true}`；未找到 404。
+
+### POST `/api/adopt` — 登记已有 systemd 单元
+
+把系统中已有的单元登记进面板显示与操作（不修改系统单元文件）。
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `unit` | 是 | 单元名，缺 `.service` 自动补全；正则 `^[A-Za-z0-9][A-Za-z0-9@._:\\-]{0,119}$` |
+| `title` | 否 | 显示名称，默认去掉 `.service` 的单元名，最长 80 字符 |
+| `desc` | 否 | 备注，最长 200 字符 |
+
+- 单元在 systemd 中不存在（`LoadState` 为 `not-found`）返回 `404 {"ok": false, "error": "systemd 中不存在该单元：<unit>"}`。
+- 已在 `services` 或 `adopted` 中返回 `409 {"ok": false, "error": "已登记：<unit>"}`。
+- 成功：`200 {"ok": true, "unit": "docker.service", "title": "Docker", "status": { ... }}`，写入历史 `adopt`。
+
+```bash
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"unit":"docker.service","title":"Docker"}' \
+  http://127.0.0.1:16767/api/adopt
+```
+
+### DELETE `/api/adopt/{unit}` — 取消登记
+
+- `{unit}` 缺 `.service` 自动补全；未登记返回 404；成功返回 `200 {"ok": true, "unit": "docker.service"}`，写入历史 `unadopt`。
+- 只删除登记记录，**不会**改动系统单元。
+
+---
+
+## 应用注入接口
+
+> 完整的参数语义、appcenter 落盘布局、路由与改写规则见 [apps.md](apps.md)。
+
+### GET `/api/apps`
+
+```json
+{"ok": true, "apps": [ /* 应用对象，见 apps.md */ ]}
+```
+
+### POST `/api/apps` — 注入/更新三方应用
+
+请求体字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 应用标识，转小写；正则 `^[a-z0-9][a-z0-9._-]{0,31}$` 且不含 `..` |
+| `title` | string | 否 | 显示名称，默认同 `name`，最长 80 字符 |
+| `desc` | string | 否 | 备注，最长 200 字符 |
+| `target` / `url` | string | 与 `static` 二选一 | 上游地址：纯数字端口（1–5 位，如 `18081`）会规范化为 `http://127.0.0.1:18081`；否则必须是 `http://` 或 `https://` 开头 |
+| `static` / `static_dir` | string | 与 `target` 二选一 | 静态目录绝对路径，必须存在且为目录 |
+| `icon` | string | 否 | 图标 URL（仅存入应用记录）；缺省：静态目录存在 `icon.png` 时为 `/oxapp/<name>/icon.png`，否则 `/oxctl/icon.png` |
+| `unit` | string | 否 | 关联的已有 systemd 单元，必须匹配 `^[A-Za-z0-9_.@-]+\.service$` |
+| `exec` / `command` | string | 否 | 启动命令，必须以 `/` 开头；填写后自动创建并管理 `oxapp-<name>.service` |
+| `workdir` | string | 否 | 默认 `/` |
+| `user` | string | 否 | 默认 `root`，正则 `^[A-Za-z_][A-Za-z0-9_-]*$` |
+| `restart` | string | 否 | 默认 `on-failure`，取值同服务创建 |
+| `enabled` | bool | 否 | 仅当本次新建了 `oxapp-<name>.service` 时生效，默认 `true`（`false` 时不 enable） |
+
+约束：
+
+- `target` 和 `static` 至少填一个，否则 `400 {"ok": false, "error": "请填写目标地址（http://127.0.0.1:端口）或静态目录"}`。
+- 同时传两者时，行为上静态目录优先（`_serve_app` 先判断 `static` 是否为现有目录）。
+- `exec` 存在时忽略请求里的 `unit`，强制使用 `oxapp-<name>.service`；若该单元文件已存在且不属于任何 oxctl 应用，返回 409。
+- 同名应用再次 POST 为更新：覆盖 `state.json` 中的记录并复用原 `created_at`，重新落盘与写库。
+- 成功：`200 {"ok": true, "app": { ... }, "entry_source": "trim.app-center"}`；若本次创建的 unit 启动失败，追加 `"warning": "unit 已写入但启动失败：..."`。
+- 写入应用目录或 appcenter 失败会回滚本次新建的 unit 并返回 500。
+- 成功后写入历史 `app.inject`。
+
+```bash
+# 反向代理本机端口
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"demo","title":"Demo","target":"18081"}' \
+  http://127.0.0.1:16767/api/apps
+
+# 静态目录
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"docs","title":"Docs","static":"/opt/docs/www"}' \
+  http://127.0.0.1:16767/api/apps
+
+# 自动创建托管单元
+curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"svc","title":"自建服务","target":"18082","exec":"/usr/local/bin/myapp","restart":"always"}' \
+  http://127.0.0.1:16767/api/apps
+```
+
+### POST `/api/apps/{name}/action` — 应用单元操作
+
+请求体：`{"action": "start|stop|restart|enable|disable"}`
+
+- 应用未关联 `unit` 时返回 `400 {"ok": false, "error": "该应用未关联 systemd 单元"}`。
+- 应用不存在返回 404；action 非法返回 400。
+- 执行 `systemctl <action> <unit>` 后返回 `200 {"ok": true, "app": {...}, "status": {...}}`（注意：无论 systemctl 返回码如何都返回 200，实际结果以 `status` 为准）。
+- 写入历史 `app.<action>`。
+
+### DELETE `/api/apps/{name}` — 移除应用
+
+执行顺序：
+
+1. 若应用的 unit 属于 oxctl 自动创建（`own_unit: true`）：`systemctl disable --now <unit>`、删除 unit 文件、`daemon-reload`；关联的已有单元（`own_unit: false`）不动。
+2. 删除 appcenter 中的 `app_shortcut`、`app_open`、`app_service`、`app_user_group`、`app`，并删除 `trim_sac.entry` 中 `source` 为 `trim.app-center` / `oxctl` / `oxctl-app` 的记录。
+3. 删除落盘：`/var/apps_ui/<name>` 软链、`/var/apps/<name>`、`/vol1/@app{center,conf,home,meta,temp,data}/<name>`（含 `@appdata` 数据目录）。
+4. 从 `state.json` 移除记录，写入历史 `app.remove`。
+
+响应：`200 {"ok": true, "removed": "<name>"}`；清理 appcenter 失败返回 500，应用不存在 404。
+
+---
+
+## 拦截（guard）接口
+
+通过 `/etc/hosts` 将域名指向 `0.0.0.0` 实现拦截，分组定义在 `oxctl.py` 的 `GUARD_GROUPS`。每个分组同时记录各域名实测解析出的 IP（`ips` 为 IPv4、`ips6` 为 IPv6、`ips_extra` 为 conntrack 观测到但归属未确认的地址），作为防火墙（nftables）规则预留数据：
+
+| 分组 | 名称 | 域名（hosts） | 预留 IP（防火墙，暂未下发） | 默认 | 附加行为 |
+| --- | --- | --- | --- | --- | --- |
+| `telemetry` | 遥测与配置外联 | `swl.fnnas.com`、`cnf.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196`、`120.79.144.119`、`119.23.67.10`（另 `112.74.35.103` 未确认） | 关 | — |
+| `update` | 系统更新源 | `repo.fnnas.com`、`static2.fnnas.com` | `118.212.232.41`、`112.90.45.172`、`112.90.45.175`；IPv6 `2408:874c:0:12::76d4:e829`、`2408:8756:e2ff:201:8000:0:b00:80`、`2408:8756:e2ff:201:8000:0:b00:89` | 关 | 同时 `systemctl disable --now apt-daily.timer apt-daily-upgrade.timer` |
+| `docker` | Docker 官方镜像源 | `docker.fnnas.com` | `171.15.36.24` | 关 | 启用后无法从官方源拉取镜像 |
+
+> 防火墙规则目前只生成并写入数据目录 `guard-firewall.nft`（`firewall.applied: false`），不会调用 `nft`。域名拦截仍以 `/etc/hosts` 为准；CDN 域名（`static2.fnnas.com`）的 IP 会轮换，正式启用 IP 规则前需重新采集。
+
+### GET `/api/guard`
+
+返回 `{"ok": true, ...guard 状态对象}`：
+
+```json
+{
+  "ok": true,
+  "enabled": {"telemetry": false, "update": false, "docker": false},
+  "groups": {
+    "telemetry": {
+      "label": "遥测与配置外联", "desc": "...",
+      "domains": ["swl.fnnas.com", "cnf.fnnas.com"],
+      "ips": ["39.108.138.95", "..."], "ips6": [], "ips_extra": ["112.74.35.103"],
+      "default": false
+    }
+  },
+  "hosts_file": "/etc/hosts",
+  "hosts_block": ["0.0.0.0 swl.fnnas.com"],
+  "hosts_backup": "/var/lib/oxctl/hosts.before-oxctl",
+  "firewall": {
+    "engine": "nftables", "table": "inet oxctl_guard",
+    "applied": false, "reserved": true,
+    "plan_file": "/var/lib/oxctl/guard-firewall.nft",
+    "script": "table inet oxctl_guard { ... }"
+  },
+  "timers": {
+    "apt-daily.timer": {"enabled": "enabled", "active": "active"},
+    "apt-daily-upgrade.timer": {"enabled": "disabled", "active": "inactive"}
+  },
+  "external_conns": [{"dst": "1.2.3.4", "port": "443", "conns": 2}],
+  "applied_at": "2026-12-25 10:00:00"
+}
+```
+
+- `hosts_block`：`/etc/hosts` 中 `# >>> oxctl guard begin >>>` 与 `# <<< oxctl guard end <<<` 之间的条目。
+- `external_conns`：只读解析 `/proc/net/nf_conntrack`，汇总非内网目的地（排除 `10.*`、`127.*`、`172.16–31.*`、`192.168.*`、`224.*`、`239.*`、`255.*`、`0.0.0.0`、`169.254.*`）的 `dst:port` 连接数，取前 12 条；文件不可读时为空数组。
+
+### POST `/api/guard`
+
+请求体为开关对象，**只更新 body 中出现的分组键**，未出现的保持原值：
+
+```json
+{"telemetry": true}
+```
+
+- 也可一次设置多个：`{"telemetry": true, "update": true, "docker": false}`。
+- 行为：
+  1. 首次开启 `update` 时，把两个 apt 定时器的原始 `is-enabled` 状态记入 `state.json` 的 `timers_original`。
+  2. 重写 `/etc/hosts`：去掉旧 oxctl 区块，按已开启分组的域名追加新区块（无条目时不留标记）；写入前备份原始 hosts 到 `<data>/hosts.before-oxctl`（仅当备份不存在且原 hosts 无 oxctl 标记）；通过 `/etc/.hosts.oxctl.tmp` 原子替换，权限 0644。
+  3. 开启 `update`：`disable --now` 两个 apt 定时器；关闭 `update`：对原先 `enabled` 的定时器执行 `enable --now`。
+  4. 尝试 `resolvectl flush-caches`（超时 5 秒，失败忽略）。
+  5. `guard.applied_at` 记录应用时间，写入历史 `guard`。
+- 响应：`200 {"ok": true, ...guard 状态对象}`（即同 GET 返回结构）。
+
+### POST `/api/guard/apply`
+
+不修改开关，按当前开关重新应用 hosts / 定时器（用于手工修复 hosts 被覆盖等场景）。请求体可为空 `{}`。响应同上。
+
+---
+
+## WebSocket 实时通知
+
+协议对齐 fnOS 官方 `/websocket?type=main`（原生 RFC 6455，不是 socket.io）：
+
+- TCP：`ws://127.0.0.1:16767/websocket?type=main&token=<token>`
+- 经 nginx：`ws://<host>:5666/oxctl/websocket?type=main`（免 token；前端 `app.js` 会自动带 `&token=`），nginx 对 `/oxctl/websocket` 设 `proxy_read_timeout 3600s` 并转发 `Upgrade`。
+- 握手要求 `Sec-WebSocket-Version: 13` 与非空 `Sec-WebSocket-Key`；认证失败返回 401，握手非法返回 400。
+- 支持文本帧与分片帧；单帧上限 1 MiB。
+
+### 消息方向
+
+| 方向 | 消息 | 说明 |
+| --- | --- | --- |
+| 客户端 → 服务端 | `{"req":"ping"}` | 心跳（官方前端每 15 秒发送） |
+| 服务端 → 客户端 | `{"res":"pong"}` | 心跳应答 |
+| 服务端 → 客户端 | `{"notify":["oxctl.state"]}` | 状态变更通知（写接口成功、外部单元状态变化） |
+| 客户端 → 服务端 | `{"req":"state","reqid":"任意"}` | 主动拉取全量状态 |
+| 服务端 → 客户端 | `{"reqid":"任意","result":"success","state":{...}}` | 对 `state` 请求的应答，`state` 同 `GET /api/state` |
+
+- 服务端空闲 50 秒无数据时会发送标准 ping 控制帧（opcode 0x9），客户端应回 pong；收到客户端 ping 帧会回 pong（0xA），收到 close 帧（0x8）会回应并关闭连接。
+- 前端 `app.js` 收到 `notify` 包含 `oxctl.state` 或 `sysNotify` 时，120ms 防抖后重新 GET `/api/state`；断线后按 1s、2s、4s… 最高 5s 退避重连。
+- `_watch_units` 后台线程每 8 秒计算所有登记单元的状态签名（active/sub/enabled/pid/restarts/exists），与上次不同即广播 `{"notify":["oxctl.state"]}`。
+
+## 示例：完整 curl 流程
+
+```bash
+TOK=$(cat /var/lib/oxctl/api.token)
+BASE=http://127.0.0.1:16767
+H=(-H "X-OxCtl-Token: $TOK" -H 'Content-Type: application/json')
+
+# 1) 看总览
+curl -s "${H[@]}" "$BASE/api/state"
+
+# 2) 新建服务
+curl -s -X POST "${H[@]}" -d '{"name":"hello","title":"Hello","exec":"/usr/bin/python3 -m http.server 18888","workdir":"/"}' "$BASE/api/services"
+
+# 3) 重启 / 看日志
+curl -s -X POST "${H[@]}" -d '{"action":"restart"}' "$BASE/api/services/hello/action"
+curl -s "${H[@]}" "$BASE/api/services/hello/logs?lines=100"
+
+# 4) 注入应用
+curl -s -X POST "${H[@]}" -d '{"name":"demo","title":"Demo","target":"18081"}' "$BASE/api/apps"
+
+# 5) 开关遥测拦截
+curl -s -X POST "${H[@]}" -d '{"telemetry":true}' "$BASE/api/guard"
+
+# 6) 删除
+curl -s -X DELETE "${H[@]}" "$BASE/api/apps/demo"
+curl -s -X DELETE "${H[@]}" "$BASE/api/services/hello"
+```

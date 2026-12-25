@@ -1,0 +1,18 @@
+[Unit]
+Description=OxCtl - fnOS local system component manager
+Documentation=https://github.com/miaoermua/oxctl
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/oxctl/server/oxctl.py --data /var/lib/oxctl --appdest /usr/local/oxctl --www /usr/local/oxctl/www --socket /run/oxctl/oxctl.sock --tcp 127.0.0.1:16767
+Restart=always
+RestartSec=2
+RuntimeDirectory=oxctl
+RuntimeDirectoryMode=0755
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
