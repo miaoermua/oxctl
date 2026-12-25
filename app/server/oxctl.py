@@ -977,6 +977,70 @@ def system_info(ctx):
 
 
 
+# ---------- 仪表板统计（只读计数；外部查询结果短缓存） ----------
+_STATS_CACHE = {}
+_STATS_TTL = 5.0
+
+
+def _stats_cached(key, fn):
+    now = time.time()
+    exp = _STATS_CACHE.get("_exp", 0.0)
+    if now >= exp:
+        _STATS_CACHE.clear()
+        _STATS_CACHE["_exp"] = now + _STATS_TTL
+    if key not in _STATS_CACHE:
+        try:
+            _STATS_CACHE[key] = fn()
+        except Exception:
+            _STATS_CACHE[key] = None
+    return _STATS_CACHE[key]
+
+
+def _count_systemd_services():
+    rc, out, _err = run(["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager"], timeout=8)
+    if rc != 0:
+        return None
+    return sum(1 for ln in out.splitlines() if ln.split() and ln.split()[0].endswith(".service"))
+
+
+def _count_docker_compose():
+    if not shutil.which("docker"):
+        return 0
+    rc, out, _err = run(["docker", "compose", "ls", "-a", "--format", "json"], timeout=8)
+    if rc != 0:
+        return 0
+    try:
+        data = json.loads(out) if out.strip() else []
+    except Exception:
+        return 0
+    return len(data) if isinstance(data, list) else 0
+
+
+def _count_native_apps():
+    names = set()
+    ok = False
+    rc, out, _err = run_psql("select app_name from entry where source='built-in'", ENTRY_DB)
+    if rc == 0:
+        ok = True
+        names.update(x.strip() for x in out.splitlines() if x.strip())
+    rc, out, _err = run_psql("select app_name from app where source='official'", APP_DB)
+    if rc == 0:
+        ok = True
+        names.update(x.strip() for x in out.splitlines() if x.strip())
+    return len(names) if ok else None
+
+
+def system_stats(ctx):
+    apps = ctx.state.get("apps") or []
+    return {
+        "systemd_services": _stats_cached("systemd_services", _count_systemd_services),
+        "oxctl_managed": len(ctx.state.get("services") or []) + len(ctx.state.get("adopted") or [])
+                         + sum(1 for a in apps if a.get("own_unit")),
+        "docker_compose": _stats_cached("docker_compose", _count_docker_compose),
+        "native_apps": _stats_cached("native_apps", _count_native_apps),
+    }
+
+
 # ---------- 三方应用注入（直写 appcenter 库，由 trim_sac 自动同步桌面入口；路由反向代理，不走 fpk） ----------
 def _sqlq(v):
     return "'" + str("" if v is None else v).replace("'", "''") + "'"
@@ -3240,6 +3304,7 @@ def build_state(ctx):
             "route": "/oxctl/",
         },
         "system": system_info(ctx),
+        "stats": system_stats(ctx),
         "services": list_services(ctx),
         "apps": list_apps(ctx),
         "templates": list_templates(ctx),

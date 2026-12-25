@@ -161,16 +161,15 @@
   }
 
   function renderDashboard() {
-    var s = S.state, sys = s.system || {}, a = s.app || {};
-    $('d-host').textContent = sys.hostname || '—';
+    var s = S.state, sys = s.system || {}, st = s.stats || {};
+    function num(v) { return (v === null || v === undefined) ? '—' : String(v); }
+    $('d-systemd').textContent = num(st.systemd_services);
+    $('d-managed').textContent = num(st.oxctl_managed);
+    $('d-compose').textContent = num(st.docker_compose);
+    $('d-native').textContent = num(st.native_apps);
+    $('d-trim').textContent = sys.trim_version || '—';
     $('d-kernel').textContent = sys.kernel || '—';
     $('d-os').textContent = sys.os || '—';
-    $('d-arch').textContent = sys.arch || '—';
-    $('d-trim').textContent = sys.trim_version || '—';
-    $('d-uptime').innerHTML = fmtUptime(sys.uptime_sec);
-    $('d-time').textContent = sys.time || '—';
-    $('d-ver').textContent = a.version || '—';
-    $('d-datadir').textContent = a.data_dir || '—';
   }
 
   function appIsRunning(a) {
@@ -462,10 +461,7 @@
       }
       if (t.checked_at) more.push('<span>检查于 <b>' + esc(t.checked_at) + '</b></span>');
       if (t.latest_error) more.push('<span title="' + esc(t.latest_error) + '">上游检查失败</span>');
-
-      var links = '';
-      if (t.homepage) links += '<a href="' + esc(t.homepage) + '" target="_blank" rel="noopener">项目主页</a>';
-      if (t.docs) links += '<a href="' + esc(t.docs) + '" target="_blank" rel="noopener">部署文档</a>';
+      if (t.homepage) more.push('<a href="' + esc(t.homepage) + '" target="_blank" rel="noopener">项目主页</a>');
 
       var dotCls = !t.installed ? 'off' : t.update_available ? 'pending' : 'on';
       return '' +
@@ -479,7 +475,6 @@
             (t.desc ? '<div class="desc">' + esc(t.desc) + '</div>' : '') +
             (meta.length ? '<div class="meta">' + meta.join('') + '</div>' : '') +
             '<details class="more"><summary>详情</summary><div class="meta">' + more.join('') + '</div></details>' +
-            (links ? '<div class="meta">' + links + '</div>' : '') +
           '</div>' +
           '<div class="ops">' + ops.join('') + '</div>' +
         '</div>';
@@ -950,7 +945,7 @@
   $('disc-modal').addEventListener('click', function (e) {
     if (e.target === $('disc-modal') || e.target.classList.contains('dmodal-wrap') || e.target.classList.contains('dmodal-mask')) closeDisclaimer();
   });
-  $('btn-show-disc').onclick = function (e) { if (e) e.preventDefault(); showDisclaimer(); };
+  if ($('btn-show-disc')) $('btn-show-disc').onclick = function (e) { if (e) e.preventDefault(); showDisclaimer(); };
   function updMirror() {
     var m = $('upd-mirror');
     return m ? (m.value || '').trim() : '';
