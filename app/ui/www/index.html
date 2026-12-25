@@ -55,7 +55,7 @@
       </div>
       <div class="card flat" id="tok">
         <h2>需要访问令牌</h2>
-        <p class="hint">当前为直连模式（非fnOS统一网关）。令牌保存在数据目录 <code>api.token</code>（默认 <code>/var/lib/oxctl/api.token</code>）；从桌面图标打开时无需令牌。</p>
+        <p class="hint">请输入数据目录下的 <code>api.token</code>；从 fnOS 桌面打开通常无需填写。</p>
         <div class="row">
           <input id="tok-input" class="mono" placeholder="粘贴 api.token">
           <button class="btn primary" id="btn-tok">保存并连接</button>
@@ -66,7 +66,6 @@
       <section class="panel active" id="panel-dashboard">
         <div class="card flat">
           <h2>系统环境</h2>
-          <p class="hint">只读取本机静态环境信息，不做 CPU / 内存 / 磁盘占用采样。</p>
           <div class="kv">
             <div class="item"><div class="k">主机名</div><div class="v" id="d-host">—</div></div>
             <div class="item"><div class="k">内核版本</div><div class="v" id="d-kernel">—</div></div>
@@ -78,13 +77,11 @@
           </div>
         </div>
         <div class="card">
-          <h2>oxctl 运行状态</h2>
-          <p class="hint">实时通道与 fnOS 官方一致，走原生 WebSocket（<code>/websocket?type=main</code> 同协议），状态变更即时推送，无手动刷新。</p>
+          <h2>运行状态</h2>
           <div class="kv">
             <div class="item"><div class="k">实时通道</div><div class="v" id="d-ws"><span class="dot amber"></span>连接中</div></div>
-            <div class="item"><div class="k">oxctl 版本</div><div class="v" id="d-ver">—</div></div>
-            <div class="item"><div class="k">本地地址</div><div class="v">http://127.0.0.1:16767</div></div>
-            <div class="item"><div class="k">桌面内路由</div><div class="v">/oxctl/</div></div>
+            <div class="item"><div class="k">版本</div><div class="v" id="d-ver">—</div></div>
+            <div class="item"><div class="k">访问地址</div><div class="v">http://127.0.0.1:16767/oxctl/</div></div>
             <div class="item"><div class="k">数据目录</div><div class="v" id="d-datadir">—</div></div>
             <div class="item"><div class="k">运行权限</div><div class="v">root · <button class="linkbtn" id="btn-show-disc" type="button">免责声明</button></div></div>
           </div>
@@ -94,12 +91,12 @@
       <!-- ============ 应用（模板一键部署） ============ -->
       <section class="panel" id="panel-templates">
         <div class="card flat">
-          <h2>应用模板 <span class="tag primary">一键部署</span></h2>
-          <p class="hint">按模板下载 / 拉取软件，并调用 oxctl 创建 fnOS 原生应用（应用中心记录 + 桌面图标 + <code>/oxapp/&lt;name&gt;/</code> 路由）。部署后可在本页检查上游版本并更新。</p>
-          <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+          <h2>应用模板</h2>
+          <p class="hint">一键部署常用软件，部署后可检查更新。</p>
+          <div class="toolbar" style="margin-bottom:0">
             <button class="btn" id="btn-tpl-check">检查上游版本</button>
             <span class="grow"></span>
-            <span class="tip" id="tpl-checked-at">尚未检查上游版本</span>
+            <span class="tip" id="tpl-checked-at">尚未检查</span>
           </div>
         </div>
         <div id="tpl-list"></div>
@@ -122,35 +119,32 @@
             添加服务
           </button>
           <button class="btn" id="btn-show-adopt">登记已有服务</button>
-          <span class="grow"></span>
-          <span class="tip">应用路由 <code class="muted-code">/oxapp/&lt;name&gt;/</code> · 服务单元 <code class="muted-code">oxctl-*.service</code></span>
         </div>
 
         <div class="card" id="app-add-card" style="display:none">
-          <h2>注入三方应用 <span class="tag primary">不走 fpk</span></h2>
-          <p class="hint">「目标地址」填本机应用端口（反向代理）；或者「静态目录」填绝对路径（直接托管静态页）。可选填启动命令，会自动生成 <code>oxapp-&lt;name&gt;.service</code> 并启动。图标、路由与桌面入口都由 oxctl 托管。</p>
+          <h2>注入三方应用</h2>
+          <p class="hint">反代到本机服务或直接托管静态目录；填写启动命令会自动创建并启动服务。</p>
           <div class="form-grid">
-            <div class="field col-3"><label>标识（name）</label><input id="a-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-3"><label>标识</label><input id="a-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
             <div class="field col-3"><label>显示名称</label><input id="a-title" placeholder="Demo 应用" autocomplete="off"></div>
-            <div class="field col-6"><label>目标地址（http://127.0.0.1:端口 或纯端口）</label><input id="a-target" class="mono" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"></div>
-            <div class="field col-4"><label>静态目录（可选，绝对路径）</label><input id="a-static" class="mono" placeholder="/opt/myapp/www" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-6"><label>目标地址</label><input id="a-target" class="mono" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-4"><label>静态目录（可选）</label><input id="a-static" class="mono" placeholder="/opt/myapp/www" autocomplete="off" spellcheck="false"></div>
             <div class="field col-4"><label>图标 URL（可选）</label><input id="a-icon" class="mono" placeholder="/oxctl/icon.png" autocomplete="off" spellcheck="false"></div>
             <div class="field col-4"><label>关联 systemd 单元（可选）</label><input id="a-unit" class="mono" placeholder="oxctl-demo.service" autocomplete="off" spellcheck="false"></div>
-            <div class="field col-8"><label>启动命令（可选；填写后自动创建 oxapp-&lt;name&gt;.service）</label><input id="a-exec" class="mono" placeholder="/usr/bin/python3 -m http.server 18080 --directory /opt/myapp/www" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-8"><label>启动命令（可选）</label><input id="a-exec" class="mono" placeholder="/usr/bin/python3 -m http.server 18080 --directory /opt/myapp/www" autocomplete="off" spellcheck="false"></div>
             <div class="field col-4"><label>备注（可选）</label><input id="a-desc" placeholder="这个应用做什么" autocomplete="off"></div>
           </div>
           <div class="form-actions">
             <button class="btn primary" id="btn-app-create">注入并发布到桌面</button>
             <button class="btn ghost" id="btn-app-cancel">取消</button>
-            <span class="tip muted" style="font-size:14px">也可以让 AI 调用 <code class="muted-code">oxctl-cli app-add …</code> 或 <code class="muted-code">POST /api/apps</code></span>
           </div>
         </div>
 
         <div class="card" id="add-card" style="display:none">
-          <h2>添加服务 <span class="tag primary">oxctl 托管</span></h2>
-          <p class="hint">填写后自动写入 systemd 单元文件 <code>oxctl-&lt;name&gt;.service</code>、启用并启动；之后可在卡片上启停、看日志、删除。适合没有 Web 界面的后台进程。</p>
+          <h2>添加服务</h2>
+          <p class="hint">由 oxctl 创建并托管的后台服务。</p>
           <div class="form-grid">
-            <div class="field col-3"><label>标识（name）</label><input id="f-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-3"><label>标识</label><input id="f-name" class="mono" placeholder="demo" autocomplete="off" spellcheck="false"></div>
             <div class="field col-4"><label>显示名称</label><input id="f-title" placeholder="演示服务" autocomplete="off"></div>
             <div class="field col-3"><label>运行用户</label><input id="f-user" class="mono" value="root" autocomplete="off" spellcheck="false"></div>
             <div class="field col-2"><label>重启策略</label>
@@ -168,13 +162,12 @@
           <div class="form-actions">
             <button class="btn primary" id="btn-create">创建并启动</button>
             <button class="btn ghost" id="btn-cancel-add">取消</button>
-            <span class="tip muted" style="font-size:14px">也可以让 AI 调用 <code class="muted-code">oxctl-cli add …</code> 或 <code class="muted-code">POST /api/services</code></span>
           </div>
         </div>
 
         <div class="card" id="adopt-card" style="display:none">
-          <h2>登记已有 systemd 单元 <span class="tag">仅显示，不修改系统</span></h2>
-          <p class="hint">把系统里已有的单元（如 <code>docker.service</code>、<code>ssh.service</code>）登记进列表，仅做状态展示、启停与日志；不改动单元文件。可从下拉选择或直接输入。</p>
+          <h2>登记已有服务</h2>
+          <p class="hint">登记系统已有的 systemd 服务，仅展示状态、启停与日志。</p>
           <div class="form-grid">
             <div class="field col-4"><label>unit 名称</label><input id="f-unit" class="mono" list="unit-suggest" placeholder="docker.service" autocomplete="off" spellcheck="false"><datalist id="unit-suggest"></datalist></div>
             <div class="field col-5"><label>显示名称（可选）</label><input id="f-adopt-title" placeholder="Docker" autocomplete="off"></div>
@@ -186,7 +179,7 @@
         </div>
 
         <div class="group-head">
-          <h2>注入应用 <span class="tag primary">桌面入口 · /oxapp/</span></h2>
+          <h2>注入应用</h2>
           <span class="tag" id="app-count">0</span>
         </div>
         <div id="app-list"></div>
@@ -202,15 +195,14 @@
       <section class="panel" id="panel-guard">
         <div class="card flat">
           <h2>外联拦截模式 <span class="tag primary" id="guard-mode-tag">禁用</span></h2>
-          <p class="hint">按等级控制 fnOS 系统服务外联：<b>禁用</b> 不拦截；<b>Hosts</b> 用 <code>/etc/hosts</code> 把所选分组域名指向 <code>0.0.0.0</code>；<b>Firewall</b> 在 Hosts 基础上叠加 nftables 按 IP 丢包（等级最高，包含 Hosts）。</p>
           <div class="mode-row">
             <div class="field mode-pick">
               <label>拦截模式</label>
               <div class="sel">
                 <select id="guard-mode">
                   <option value="off">禁用（不拦截）</option>
-                  <option value="hosts">Hosts（域名解析拦截）</option>
-                  <option value="firewall">Firewall（Hosts + nftables）</option>
+                  <option value="hosts">Hosts（域名拦截）</option>
+                  <option value="firewall">Firewall（域名 + IP 拦截）</option>
                 </select>
               </div>
             </div>
@@ -225,24 +217,28 @@
 
         <div class="card">
           <h2>拦截分组 <span class="tag" id="guard-active-tag">—</span></h2>
-          <p class="hint">每个分组列出作用域（被限制的 fnOS 应用/服务）、影响说明与逐域名用途；开关立即生效并写入当前模式对应的规则。</p>
           <div class="guard-list" id="guard-cards"></div>
         </div>
 
         <div class="card">
-          <h2>当前拦截状态</h2>
+          <h2>当前状态</h2>
           <div class="kv">
             <div class="item"><div class="k">当前模式</div><div class="v small" id="st-mode">—</div></div>
             <div class="item"><div class="k">已拦截域名</div><div class="v small" id="st-domain">—</div></div>
-            <div class="item"><div class="k">/etc/hosts 拦截条目</div><div class="v small" id="st-hosts">—</div></div>
-            <div class="item"><div class="k">nftables（table inet oxctl_guard）</div><div class="v small" id="st-fw">—</div></div>
-            <div class="item"><div class="k">apt 每日定时器</div><div class="v small" id="st-timers">—</div></div>
             <div class="item"><div class="k">最近应用时间</div><div class="v small" id="st-applied">—</div></div>
-            <div class="item"><div class="k">原文件备份</div><div class="v small" id="bak-path">—</div></div>
           </div>
+          <details class="more">
+            <summary>底层状态</summary>
+            <div class="kv" style="margin-top:8px">
+              <div class="item"><div class="k">/etc/hosts 拦截条目</div><div class="v small" id="st-hosts">—</div></div>
+              <div class="item"><div class="k">nftables</div><div class="v small" id="st-fw">—</div></div>
+              <div class="item"><div class="k">apt 每日定时器</div><div class="v small" id="st-timers">—</div></div>
+              <div class="item"><div class="k">原文件备份</div><div class="v small" id="bak-path">—</div></div>
+            </div>
+          </details>
           <hr class="divider">
-          <h2>当前外联连接（conntrack 快照）</h2>
-          <p class="hint" style="margin-bottom:4px">从 <code>/proc/net/nf_conntrack</code> 汇总的非内网目的地；拦截生效后，对应域名的新连接应消失（已有长连接需等超时或重启服务）。</p>
+          <h2>当前外联连接</h2>
+          <p class="hint" style="margin-bottom:4px">非内网目的地；拦截生效后对应域名的新连接会消失。</p>
           <pre class="code" id="st-conntrack">—</pre>
         </div>
       </section>
@@ -251,22 +247,20 @@
       <section class="panel" id="panel-about">
         <div class="card flat">
           <h2>关于 oxctl</h2>
-          <p class="hint">按与 fnOS 原生应用相似的方式构建（应用中心 + 桌面图标 + iframe 展示）；纯 Python 标准库实现，不依赖第三方包。</p>
           <div class="kv">
             <div class="item"><div class="k">当前版本</div><div class="v" id="ab-ver">—</div></div>
-            <div class="item"><div class="k">数据目录</div><div class="v" id="ab-data">—</div></div>
-            <div class="item"><div class="k">上游仓库</div><div class="v"><a href="https://github.com/miaoermua/oxctl" target="_blank" rel="noopener">miaoermua/oxctl</a> · main 分支</div></div>
+            <div class="item"><div class="k">上游仓库</div><div class="v"><a href="https://github.com/miaoermua/oxctl" target="_blank" rel="noopener">miaoermua/oxctl</a></div></div>
             <div class="item"><div class="k">许可证</div><div class="v">GPL-3.0-or-later</div></div>
           </div>
         </div>
 
         <div class="card">
-          <h2>从 GitHub 更新 <span class="tag primary">覆盖安装</span></h2>
-          <p class="hint">从 GitHub <code>main</code> 分支下载最新源码并执行 <code>deploy/install.sh</code>，覆盖 <code>/usr/local/oxctl</code>、systemd 单元、nginx 路由与 CLI；保留 <code>/var/lib/oxctl</code> 数据与已部署应用。更新只重启 oxctl 自身（面板与 <code>/oxapp/</code> 路由会短暂不可用，完成后自动恢复）；oxctl 托管的系统服务、注入应用与 Docker 应用是独立单元 / 容器，<b>不会被停止</b>，更新结束后会自动核对并在下方提示是否有异常。</p>
+          <h2>从 GitHub 更新</h2>
+          <p class="hint">覆盖安装最新版本，保留数据与已部署应用；仅 oxctl 自身会短暂重启。</p>
           <div class="form-grid" style="margin-top:8px">
-            <div class="field col-8"><label>GitHub 加速前缀（可选，留空直连）</label><input id="upd-mirror" class="mono" placeholder="https://gh-proxy.com/" autocomplete="off" spellcheck="false"></div>
+            <div class="field col-8"><label>GitHub 加速前缀（可选）</label><input id="upd-mirror" class="mono" placeholder="https://gh-proxy.com/" autocomplete="off" spellcheck="false"></div>
           </div>
-          <div class="tpl-note" style="margin-top:6px">加速地址由你自行填写（不内置预留），oxctl 只把它拼在 GitHub 原始地址前面。示例：填 <code>https://gh-proxy.com/</code> 时实际请求 <code>https://gh-proxy.com/https://codeload.github.com/miaoermua/oxctl/tar.gz/refs/heads/main</code>；留空则直连 GitHub。</div>
+          <div class="tpl-note" style="margin-top:6px">留空直连；填写后拼在 GitHub 地址前。</div>
           <div class="toolbar" style="margin-top:16px;margin-bottom:0">
             <button class="btn" id="btn-upd-check">检查更新</button>
             <button class="btn primary" id="btn-upd-run">从 GitHub 覆盖更新</button>
@@ -280,7 +274,6 @@
 
         <div class="card">
           <h2>审计日志 <span class="tag">最近 20 条</span></h2>
-          <p class="hint">记录服务、应用、系统控制与自更新等操作（最新在前，保存在 <code>/var/lib/oxctl/state.json</code> 的 <code>history</code>）。</p>
           <div class="hist" id="hist"></div>
         </div>
       </section>
@@ -336,7 +329,7 @@
     <div class="mbody">
       <p class="hint" id="tpl-modal-desc" style="margin:0 0 16px;color:var(--text2);font-size:14px;line-height:20px"></p>
       <div class="form-grid" id="tpl-modal-inputs"></div>
-      <div class="tpl-warn"><span class="dot amber"></span><span>将写入 systemd 单元 <code>oxapp-&lt;name&gt;.service</code> 并注册到 fnOS 应用中心；下载、解压或拉取镜像可能需要数分钟，期间请勿关闭页面。</span></div>
+      <div class="tpl-note">部署可能需要几分钟，期间请勿关闭页面。</div>
       <div class="form-actions">
         <button class="btn primary" id="btn-tpl-deploy">部署</button>
         <span class="tip muted" id="tpl-modal-tip" style="font-size:13px"></span>
@@ -351,15 +344,16 @@
   <div class="dmodal-wrap">
     <div class="dmodal" role="dialog" aria-modal="true" aria-labelledby="disc-title">
       <div class="dmodal-head">
+        <span class="dmodal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" focusable="false"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 23a11 11 0 1 0 0-22 11 11 0 0 0 0 22Zm-.17-8.4c-.86 0-1.3-.53-1.3-1.23 0-1.05.53-1.72 1.74-2.64l.06-.05c.83-.62 1.4-1.06 1.4-1.85 0-.9-.83-1.4-1.76-1.4-.76 0-1.34.28-1.8.87-.33.34-.6.53-1.05.53C8.38 8.83 8 8.3 8 7.7c0-.6.34-1.22.88-1.68A5.15 5.15 0 0 1 12.28 5c2.71 0 4.62 1.34 4.62 3.64 0 1.68-1 2.5-2.2 3.31-.8.59-1.17.93-1.48 1.62-.33.6-.58 1.04-1.4 1.04Zm-.02 4.17c-.94 0-1.71-.6-1.71-1.54 0-.94.77-1.55 1.7-1.55.95 0 1.7.6 1.7 1.55 0 .93-.75 1.54-1.7 1.54Z" fill="currentColor"/></svg></span>
         <h5 class="dmodal-title" id="disc-title">免责声明</h5>
         <button class="dmodal-close" id="disc-close" type="button" aria-label="关闭">
           <svg viewBox="0 0 24 24" fill="none" focusable="false" aria-hidden="true"><path d="M17.66 19.78a1.5 1.5 0 0 0 2.12-2.12L14.12 12l5.66-5.66a1.5 1.5 0 0 0-2.12-2.12L12 9.88 6.34 4.22a1.5 1.5 0 1 0-2.12 2.12L9.88 12l-5.66 5.66a1.5 1.5 0 0 0 2.12 2.12L12 14.12l5.66 5.66Z" fill="currentColor"/></svg>
         </button>
       </div>
       <div class="dmodal-body">
-        <p>oxctl 以 <b>root</b> 权限运行，可直接管理系统服务、应用注入、<code>/etc/hosts</code> 与 nginx 配置。</p>
-        <p><b>能力越大，责任越大。</b>面板中的每一项操作都会真实作用于系统，请谨慎确认后再执行；因误操作或配置不当造成的影响由使用者自行承担。</p>
-        <div class="disc-tip"><span class="dot amber"></span><span>建议在执行批量或删除类操作前备份重要数据。</span></div>
+        <p>oxctl 以 <b>root</b> 权限运行，可管理系统服务、应用与网络配置。</p>
+        <p>面板操作会直接作用于系统，请确认后再执行；因误操作造成的影响由使用者自行承担。</p>
+        <div class="disc-tip"><span class="dot amber"></span><span>建议在执行删除类操作前备份重要数据。</span></div>
       </div>
       <div class="dmodal-foot">
         <button class="btn primary" id="disc-ok" type="button">我已知晓</button>

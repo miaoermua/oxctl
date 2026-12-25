@@ -22,6 +22,7 @@
   --semi-transition_duration-fast:.18s;
   --semi-transition_duration-normal:.6s;
   --semi-transition_duration-slow:1s;
+  --semi-transition_duration-toast:.35s;
   --semi-transition_duration-slower:1.2s;
   --semi-transition_duration-slowest:1.8s;
   --semi-transition_duration-none:0ms;
@@ -36,6 +37,10 @@
   --semi-transition_function-linear:linear;
   /* Semi Modal / Popover 动效曲线（easeOutCubic，原生弹窗用值） */
   --semi-transition_function-easeOutCubic:cubic-bezier(.215,.61,.355,1);
+  /* fnOS Layout 覆盖 toast 动画用的曲线（semi-toast / oppo__toast zoom） */
+  --semi-transition_function-easeOutSpring:cubic-bezier(.22,.57,.02,1.2);
+  /* fnOS Toast 实际背景（--semi-color-overlay-bg） */
+  --toast-bg:rgba(0,0,0,.6);
   /* 组合别名：交互态 / 焦点 / 浮层 */
   --tx-color:var(--semi-transition_duration-fast) var(--semi-transition_function-easeIn);
   --tx-hover:var(--semi-transition_duration-fast) var(--semi-transition_function-easeOut);
@@ -55,6 +60,7 @@ html[data-theme=dark]{
   --shadow-2:0px 12px 42px -4px rgba(0,0,0,.5),0px 8px 18px -6px rgba(0,0,0,.4);
   --shadow-elevated:0px 10px 20px 0px rgba(0,0,0,.35),0px 10px 40px 0px rgba(0,0,0,.35);
   --overlay:rgba(0,0,0,.6);
+  --toast-bg:rgba(0,0,0,.7);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -301,8 +307,14 @@ html[data-theme=dark] .empty-ill .ill-dark{display:block}
 .guard-item .gdetails{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .guard-item .gdetail{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .guard-item .gdn{font-size:13px;line-height:20px;color:var(--text2);word-break:break-word}
-.guard-item .gscope{margin-top:8px;padding:8px 10px;border-radius:var(--radius-s);background:var(--fill0);font-size:13px;line-height:19px;color:var(--text2);word-break:break-word}
-.guard-item .gsk{display:inline-block;margin-right:6px;padding:0 6px;border-radius:4px;background:var(--fill2);color:var(--text1);font-size:12px;line-height:18px;font-weight:600}
+.guard-item .gscope{margin-top:6px;font-size:13px;line-height:20px;color:var(--text2);word-break:break-word}
+.guard-item .gsk{display:inline-block;margin-right:6px;color:var(--text1);font-size:13px;font-weight:600}
+/* 折叠的次级信息（详情 / 涉及域名 / 更多 / 底层状态） */
+.more{margin-top:8px;font-size:13px;line-height:20px;color:var(--text2)}
+.more>summary{cursor:pointer;width:fit-content;user-select:none}
+.more>summary:hover{color:var(--text1)}
+.more[open]>summary{margin-bottom:4px}
+.more .meta{margin-top:4px}
 .switch{position:relative;display:inline-block;width:42px;height:24px;flex:0 0 auto;cursor:pointer;margin-top:2px}
 .switch input{position:absolute;opacity:0;width:0;height:0}
 .switch .tr{
@@ -382,6 +394,7 @@ section.panel.active{display:block;animation:fadeIn var(--semi-transition_durati
 
 /* 应用模板 */
 .tpl-note{font-size:12px;line-height:16px;color:var(--text2)}
+.modal .tpl-note{margin-top:14px;font-size:13px;line-height:20px}
 .tpl-warn{
   display:flex;align-items:flex-start;gap:8px;margin-top:16px;padding:10px 12px;
   background:var(--fill0);border-radius:var(--radius-s);color:var(--text1);font-size:13px;line-height:20px;
@@ -395,26 +408,37 @@ section.panel.active{display:block;animation:fadeIn var(--semi-transition_durati
 .linkbtn:hover{text-decoration:underline}
 .dmodal-layer{position:fixed;inset:0;z-index:100;display:none}
 .dmodal-layer.show{display:block}
-.dmodal-mask{position:fixed;inset:0;background:var(--overlay);animation:dmask var(--semi-transition_duration-fastest) var(--semi-transition_function-easeOutCubic)}
-.dmodal-wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
+.dmodal-mask{position:fixed;inset:0;background:var(--overlay)}
+/* fnOS Modal.confirm 默认不居中：.semi-modal{margin:80px auto} */
+.dmodal-wrap{position:fixed;inset:0;padding:0 24px;overflow:auto}
 .dmodal{
-  position:relative;width:100%;max-width:480px;padding:0 24px;
+  position:relative;width:100%;max-width:480px;margin:80px auto;padding:0 24px;
   background:var(--bg1);border:1px solid var(--card-border);border-radius:12px;
-  box-shadow:var(--shadow-elevated);animation:dpop var(--tx-pop);
+  box-shadow:var(--shadow-elevated);
 }
-@keyframes dmask{from{opacity:0}to{opacity:1}}
-/* 原生 .semi-modal-content-keyframe-show：opacity 0 + scale(.7) → 1 */
-@keyframes dpop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
-.dmodal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:24px 0 8px}
-.dmodal-title{margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--text0);font-family:var(--sans)}
+/* Semi Modal 进出场：内容 120ms scale(.7)↔1，遮罩 90ms opacity，easeOutCubic */
+.dmodal-layer.show .dmodal-mask{animation:dmaskIn var(--semi-transition_duration-fastest) var(--semi-transition_function-easeOutCubic) forwards}
+.dmodal-layer.show .dmodal{animation:dpopIn var(--tx-pop) forwards}
+.dmodal-layer.closing .dmodal-mask{animation:dmaskOut var(--semi-transition_duration-fastest) var(--semi-transition_function-easeOutCubic) forwards}
+.dmodal-layer.closing .dmodal{animation:dpopOut var(--tx-pop) forwards}
+@keyframes dmaskIn{from{opacity:0}to{opacity:1}}
+@keyframes dmaskOut{from{opacity:1}to{opacity:0}}
+@keyframes dpopIn{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:scale(1)}}
+@keyframes dpopOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.7)}}
+/* Modal.confirm 头部：20px 主色 help_circle + 18/24 标题 + 右侧 28px 关闭按钮（.semi-modal .semi-modal-header 居中、icon 右距 8px） */
+.dmodal-head{display:flex;align-items:center;gap:8px;margin:24px 0 8px}
+.dmodal-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;height:24px;color:var(--brand)}
+.dmodal-icon svg{width:20px;height:20px}
+.dmodal-title{flex:1 1 auto;margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--text0);font-family:var(--sans)}
 .dmodal-close{
   display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
-  width:28px;height:28px;padding:4px;margin:-2px -4px 0 0;border:0;border-radius:6px;
+  width:28px;height:28px;padding:4px;margin:-2px -4px -2px 0;border:0;border-radius:6px;
   background:transparent;color:var(--text1);cursor:pointer;transition:background-color var(--tx-color),color var(--tx-color);
 }
 .dmodal-close:hover{background:var(--fill1);color:var(--text0)}
 .dmodal-close svg{width:16px;height:16px}
-.dmodal-body{margin:16px 0 0;color:var(--text0);font-size:14px;line-height:20px}
+/* 确认弹窗有标题时走 .semi-modal-body（margin:0），与头部间距由 header margin-bottom:8px 提供 */
+.dmodal-body{margin:0;color:var(--text0);font-size:14px;line-height:20px}
 .dmodal-body p{margin:0 0 12px}
 .dmodal-body p:last-child{margin-bottom:0}
 .dmodal-body code{font-family:var(--mono);font-size:12px;line-height:16px;background:var(--fill0);border-radius:4px;padding:1px 5px;color:var(--text1)}
@@ -442,16 +466,16 @@ section.panel.active{display:block;animation:fadeIn var(--semi-transition_durati
 .upd-hosted .uh-t{font-weight:600}
 .upd-hosted .uh-empty{font-size:14px;line-height:20px;color:var(--text2);padding:8px 0}
 
-/* Toast（Semi 风格：白卡 + 彩色状态点） */
-#toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+/* Toast（对齐 fnOS 覆盖后的 Semi Toast：深色胶囊 / 白字 / 居中 / 无 icon / scale(.8) 进出） */
+#toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:1010;display:flex;flex-direction:column;gap:12px;align-items:center;pointer-events:none}
 .toast{
-  display:flex;align-items:center;gap:8px;max-width:min(520px,86vw);
-  padding:10px 16px;border-radius:var(--radius-s);background:var(--bg1);
-  border:1px solid var(--card-border);box-shadow:var(--shadow-2);
-  font-size:14px;line-height:20px;color:var(--text0);animation:fadeIn var(--semi-transition_duration-faster) var(--semi-transition_function-easeOut);
+  pointer-events:all;max-width:328px;padding:12px 20px;border-radius:12px;
+  background:var(--toast-bg);color:#fff;
+  box-shadow:0 10px 20px rgba(0,0,0,.08),0 10px 40px rgba(0,0,0,.12);
+  font-size:14px;line-height:20px;font-weight:600;text-align:center;
+  word-wrap:break-word;overflow-wrap:break-word;
+  animation:toastIn var(--semi-transition_duration-toast) var(--semi-transition_function-easeOutSpring) forwards;
 }
-.toast.out{opacity:0;transition:opacity var(--semi-transition_duration-fast) var(--semi-transition_function-easeIn)}
-.toast .tdot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:0 0 auto}
-.toast.ok .tdot{background:var(--success)}
-.toast.warn .tdot{background:var(--warning)}
-.toast.err .tdot{background:var(--danger)}
+.toast.out{animation:toastOut var(--semi-transition_duration-toast) var(--semi-transition_function-easeOutSpring) forwards}
+@keyframes toastIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+@keyframes toastOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.8)}}
