@@ -15,6 +15,8 @@
 | `ddns-go` | DDNS-GO（动态域名） | 二进制解压 + systemd | Web 面板 `9876` | GitHub Release `jeessy2/ddns-go`（`v` 前缀） |
 | `adguardhome` | AdGuard Home（DNS 广告拦截） | 二进制解压 + systemd | Web 面板 `3000`、DNS `53` | GitHub Release `AdguardTeam/AdGuardHome`（`v` 前缀） |
 | `immich` | Immich（自托管相册） | `docker compose`（多服务）+ 登记 fnOS Docker Compose | Web 面板 `2283` | GitHub Release `immich-app/immich`（`v` 前缀） |
+| `qbittorrent` | qBittorrent（BT/PT 下载器） | `docker compose`（LinuxServer 镜像）+ 登记 fnOS Docker Compose | WebUI `8080`、BT `6881` TCP/UDP | GitHub Release `qbittorrent/qBittorrent`（`release-` 前缀） |
+| `transmission` | Transmission（BT/PT 下载器） | `docker compose`（LinuxServer 镜像）+ 登记 fnOS Docker Compose | WebUI `9091`、BT `51413` TCP/UDP | GitHub Release `transmission/transmission`（无前缀） |
 
 ### 各模板落盘与行为
 
@@ -104,6 +106,28 @@
 2. 输入：`port`（默认 `2283`）、`db_pass`（PostgreSQL 密码，默认 `immich`，仅字母数字）、`image_tag`（默认 `v{{version}}` 锁定版本，可改 `release` / `v4` 跟随官方发布）。
 3. 数据全部落在 `/vol1/@appdata/immich/`：`library/`（上传媒体 → `/data`）、`cache/`（转码缓存）、`model-cache/`（机器学习模型缓存）、`postgres/`（数据库）。
 4. 启动/停止/更新与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`）；不同之处是 `install.auto_start: false`：**安装后只拉镜像并登记、默认不自动启动容器**，先弹一次提醒，用户按需改 `/opt/oxctl-apps/immich/docker-compose.yml` 等配置后再在「应用」页或 fnOS Docker → Compose 手动启动（首次拉取镜像体积较大（GB 级），请预留时间与磁盘空间）。
+
+#### `qbittorrent`
+
+1. 使用 Docker Hub 的 LinuxServer 镜像 `linuxserver/qbittorrent:<ver>`（镜像标签与模板版本一致，版本源为 GitHub Release `qbittorrent/qBittorrent` 的 `release-<ver>` 标签）；输入 `image` 可改为国内镜像源。
+2. compose（`name: qbittorrent`，容器名 `oxctl-qbittorrent`）：
+   - 端口：`{{port}}:{{port}}`（默认 `8080`，同时设 `WEBUI_PORT={{port}}`，LinuxServer 要求映射端口与变量一致）；`{{bt_port}}:{{bt_port}}` TCP 与 UDP（默认 `6881`，并设 `TORRENTING_PORT={{bt_port}}`）。
+   - 卷：`/vol1/@appdata/qbittorrent/config:/config`（qBittorrent 配置）、`/vol1/@appdata/qbittorrent/downloads:/downloads`（下载目录）。
+   - 环境：`PUID` / `PGID`（默认 `1000` / `1001`，即飞牛默认管理员 `admin`；`id admin` 可确认）、`TZ=Asia/Shanghai`。
+3. 初始登录：用户名 `admin`，临时密码打印在容器日志（`docker logs oxctl-qbittorrent`，每次重启容器未改密码会重新生成），首次登录后请在 WebUI 设置里修改。
+4. 打开 `http://<host_ip>:8080/` 或在「应用」页点图标（`/oxapp/qbittorrent/` 代理，页面资源为相对路径）；下载文件落在 `/vol1/@appdata/qbittorrent/downloads`。
+5. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`，默认自动启动）。
+
+#### `transmission`
+
+1. 使用 Docker Hub 的 LinuxServer 镜像 `linuxserver/transmission:<ver>`（版本源为 GitHub Release `transmission/transmission`）；输入 `image` 可改为国内镜像源。
+2. compose（`name: transmission`，容器名 `oxctl-transmission`）：
+   - 端口：`{{port}}:9091`（WebUI 固定容器内 9091，默认映射 `9091`）；`{{peer_port}}:{{peer_port}}` TCP 与 UDP（默认 `51413`，并设 `PEERPORT={{peer_port}}`）。
+   - 卷：`/vol1/@appdata/transmission/config:/config`、`downloads:/downloads`、`downloads/complete:/downloads/complete`、`downloads/incomplete:/downloads/incomplete`（Transmission 默认下载目录是 `/downloads/complete`、未完成目录是 `/downloads/incomplete`，预挂载后 Docker 会创建目录并由 LinuxServer 启动脚本修正属主为 `PUID:PGID`）、`watch:/watch`。
+   - 环境：`PUID` / `PGID`（默认 `1000` / `1001`）、`TZ=Asia/Shanghai`、`USER` / `PASS`（默认 `admin` / `oxctl`，写入 `settings.json` 的 RPC 认证；两者同时留空则关闭登录认证）。
+3. 打开 `http://<host_ip>:9091/`（会 301 到 `/transmission/web/`，HTTP Basic 认证使用部署时的 `USER`/`PASS`）；`/oxapp/transmission/` 同样可用（`oxctl` 代理会把 301 的 `Location` 补上 `/oxapp/transmission` 前缀）。
+4. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`，默认自动启动）。
+
 
 ## 模板 JSON 格式（`schema: 1`）
 
@@ -236,6 +260,8 @@ oxctl-cli tpl-install cloudflared token=<Tunnel Token>
 oxctl-cli tpl-install ddns-go port=9876 interval=300
 oxctl-cli tpl-install adguardhome
 oxctl-cli tpl-install immich db_pass=immich port=2283
+oxctl-cli tpl-install qbittorrent port=8080 bt_port=6881
+oxctl-cli tpl-install transmission user=admin pass=oxctl
 oxctl-cli tpl-update easytier-web           # 按模板当前版本重装并重启
 oxctl-cli tpl-rm peerbanhelper              # 卸载
 ```

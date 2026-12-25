@@ -59,7 +59,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | --- | --- |
 | `/usr/local/oxctl/server/oxctl.py` | 后端程序 |
 | `/usr/local/oxctl/www/` | 前端静态文件（`index.html`、`app.js`、`style.css`、`icon.png`） |
-| `/usr/local/oxctl/templates/` | 应用模板 JSON（`easytier-web.json`、`tailscale.json`、`peerbanhelper.json`、`cloudflared.json`、`ddns-go.json`、`adguardhome.json`、`immich.json`） |
+| `/usr/local/oxctl/templates/` | 应用模板 JSON（`easytier-web.json`、`tailscale.json`、`peerbanhelper.json`、`cloudflared.json`、`ddns-go.json`、`adguardhome.json`、`immich.json`、`qbittorrent.json`、`transmission.json`） |
 | `/opt/oxctl-apps/<name>/` | 模板应用的程序与配置目录（`bin/`、`start.sh`、`oxctl-ctl.sh`、`docker-compose.yml`、`icon.png`、`icon_64.png`） |
 | `/usr/trim/etc/dockermgr.conf` | fnOS Docker 管理服务配置；docker 类型模板会把 Compose 项目登记进 `projects` 并重启 `dockermgr.service`，卸载时移除 |
 | `/usr/local/bin/oxctl-cli` | CLI |
