@@ -131,6 +131,14 @@ print(json.dumps({"inputs":d}))' "$@")"
   tpl-rm)
     curl -s --noproxy '*' -m 120 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/templates/${1:-}"
     ;;
+  upgrade-check)
+    # upgrade-check [mirror]   mirror 为可选 GitHub 加速前缀，如 https://gh-proxy.com/（留空直连）
+    post_long "/api/update/check" "$(python3 -c 'import json,sys; print(json.dumps({"mirror": sys.argv[1]}))' "${1:-}")"
+    ;;
+  upgrade)
+    # 从 GitHub main 覆盖更新 oxctl：服务会重启，请求返回后本机面板短暂不可用
+    post_long "/api/upgrade" "$(python3 -c 'import json,sys; print(json.dumps({"mirror": sys.argv[1]}))' "${1:-}")"
+    ;;
   help|*)
     curl -s --noproxy '*' -m 15 "${BASE}/api/help"
     ;;

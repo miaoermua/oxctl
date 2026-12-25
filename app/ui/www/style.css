@@ -57,9 +57,10 @@ a{color:var(--brand);text-decoration:none}
 .app{display:flex;height:100vh;min-height:0;background:var(--bg0)}
 .side{
   width:220px;flex:0 0 220px;display:flex;flex-direction:column;gap:1px;
-  padding:8px 8px 0;min-height:0;box-sizing:border-box;background:transparent;
+  padding:8px;min-height:0;box-sizing:border-box;background:transparent;
 }
-.nav{display:flex;flex-direction:column;gap:1px}
+.nav{display:flex;flex-direction:column;gap:1px;flex:1;min-height:0}
+.nav-item.nav-about{margin-top:auto}
 .nav-item{
   display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:8px;
   border:0;background:transparent;color:var(--text1);border-radius:6px;
@@ -89,6 +90,7 @@ a{color:var(--brand);text-decoration:none}
   .side{width:100%;flex:0 0 auto;padding:8px 8px 0;flex-direction:row;align-items:center;flex-wrap:wrap;gap:4px}
   .nav{flex-direction:row;flex-wrap:wrap;gap:4px}
   .nav-item{width:auto;height:36px;padding:0 8px}
+  .nav-item.nav-about{margin-top:0;margin-left:auto}
   .main{padding:0 8px 8px}
   .topbar{padding:16px 16px 0;height:auto;flex-wrap:wrap}
   .content{overflow:visible;padding:4px 16px 24px}
@@ -354,6 +356,21 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
 .disc-tip .dot{margin-top:6px}
 .dmodal-foot{display:flex;justify-content:flex-end;gap:12px;margin:24px 0}
 .dmodal-foot .btn{min-width:88px}
+
+/* 关于页 · 从 GitHub 更新 */
+.upd-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.upd-sub{margin-top:6px;font-size:13px;line-height:20px;color:var(--text2);word-break:break-word}
+.upd-box{margin-top:12px;padding:10px 12px;border-radius:var(--radius-s);background:var(--fill0);font-size:14px;line-height:20px;color:var(--text1);word-break:break-word}
+.upd-box.ok{background:var(--success-bg);color:var(--success);border:1px solid var(--success-border)}
+.upd-box.warn{background:var(--warning-bg);color:var(--warning);border:1px solid var(--warning-border)}
+.upd-box.err{background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger-border)}
+.upd-box .spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border:2px solid var(--warning-border);border-top-color:var(--warning);border-radius:50%;animation:rot .7s linear infinite}
+.upd-hosted{margin-top:14px}
+.upd-hosted .uh-title{font-size:13px;line-height:20px;color:var(--text2);margin-bottom:2px}
+.upd-hosted .uh-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--divider);font-size:14px;line-height:20px}
+.upd-hosted .uh-item:last-child{border-bottom:0}
+.upd-hosted .uh-t{font-weight:600}
+.upd-hosted .uh-empty{font-size:14px;line-height:20px;color:var(--text2);padding:8px 0}
 
 /* Toast（Semi 风格：白卡 + 彩色状态点） */
 #toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}

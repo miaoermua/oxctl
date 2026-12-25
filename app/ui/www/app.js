@@ -11,7 +11,9 @@
     ws: null,
     wsRetry: 0,
     reloadTimer: null,
-    tplCurrent: null
+    tplCurrent: null,
+    upgrading: false,
+    upgradeDownloading: false
   };
 
   var TAB_META = {
@@ -19,7 +21,8 @@
     templates: ['应用', '一键部署常用软件为fnOS原生应用，支持检查与更新'],
     services: ['系统服务', '可视化添加与管理自建 systemd 服务，数据全部留在本机'],
     apps: ['应用注入', '不走 fpk / 应用中心，直接把三方应用写入fnOS桌面入口与路由，由 oxctl 托管'],
-    guard: ['隐私与更新', '通过 /etc/hosts 与 apt 定时器拦截 fnOS 遥测和系统更新']
+    guard: ['隐私与更新', '通过 /etc/hosts 与 apt 定时器拦截 fnOS 遥测和系统更新'],
+    about: ['关于', '版本信息与从 GitHub 覆盖更新 oxctl']
   };
 
   function $(id) { return document.getElementById(id); }
@@ -399,9 +402,93 @@
     $('tpl-checked-at').textContent = checkedAt ? ('最近检查：' + checkedAt) : '尚未检查上游版本';
   }
 
+  function setBtnHtml(btn, html) {
+    if (!btn) return;
+    if (btn._oxHtml !== html) { btn._oxHtml = html; btn.innerHTML = html; }
+  }
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function abHostedHtml(hosted) {
+    if (!hosted || !hosted.length) {
+      return '<div class="uh-title">oxctl 托管与注入的服务</div>' +
+        '<div class="uh-empty">当前没有由 oxctl 托管或注入的服务；更新不会影响其他服务。</div>';
+    }
+    var running = hosted.filter(function (h) { return h.running; }).length;
+    return '<div class="uh-title">oxctl 托管与注入的服务（共 ' + hosted.length + ' 个，运行中 ' + running + ' 个）—— 更新时不会被停止，结束后自动核对</div>' +
+      hosted.map(function (h) {
+        var where = h.docker ? ('docker compose · ' + h.project) : h.unit;
+        return '<div class="uh-item">' +
+          '<span class="dot ' + (h.running ? 'green' : '') + '"></span>' +
+          '<span class="uh-t">' + esc(h.title) + '</span>' +
+          '<span class="chip">' + esc(where) + '</span>' +
+          (h.running ? '<span class="tag success">运行中</span>' : '<span class="tag">已停止</span>') +
+          '</div>';
+      }).join('');
+  }
+
+  function renderAbout() {
+    var s = S.state;
+    if (!s) return;
+    var u = s.update || {}, job = u.job || {}, a = s.app || {};
+    $('ab-ver').textContent = 'v' + (u.current_version || a.version || '—');
+    $('ab-data').textContent = a.data_dir || '—';
+    $('ab-checked-at').textContent = u.checked_at ? ('最近检查：' + u.checked_at) : '尚未检查更新';
+    var st = [];
+    if (!u.checked_at) {
+      st.push('<div class="upd-line"><span class="tag">尚未检查更新</span><span class="muted" style="font-size:13px">点击「检查更新」读取 GitHub main 分支最新提交</span></div>');
+    } else if (u.update_available) {
+      st.push('<div class="upd-line"><span class="tag warning">发现更新</span>' +
+        '<span class="tag primary">GitHub v' + esc(u.latest_version || '?') + '</span>' +
+        (u.latest_commit ? '<span class="chip">' + esc(u.latest_commit.slice(0, 7)) + '</span>' : '') +
+        (u.update_reason ? '<span class="muted" style="font-size:13px">' + esc(u.update_reason) + '</span>' : '') + '</div>');
+    } else {
+      st.push('<div class="upd-line"><span class="tag success">已是最新</span>' +
+        (u.latest_version ? '<span class="tag">GitHub v' + esc(u.latest_version) + '</span>' : '') +
+        (u.latest_commit ? '<span class="chip">' + esc(u.latest_commit.slice(0, 7)) + '</span>' : '') + '</div>');
+    }
+    if (u.latest_commit_title) {
+      st.push('<div class="upd-sub">最新提交：' + esc(u.latest_commit_title) + (u.latest_commit_time ? ' · ' + esc(u.latest_commit_time) : '') + '</div>');
+    }
+    if (u.mirror) st.push('<div class="upd-sub">上次检查使用加速前缀：<code>' + esc(u.mirror) + '</code></div>');
+    if (job.state === 'running' || S.upgrading) {
+      st.push('<div class="upd-box warn"><span class="spin"></span>正在覆盖更新 v' + esc(job.from_version || u.current_version || '?') +
+        ' → v' + esc(job.to_version || u.latest_version || '?') + '：正在安装并重启 oxctl，面板与 /oxapp 路由会短暂不可用，完成后自动显示结果…</div>');
+    } else if (job.state === 'done') {
+      var stopped = job.stopped_after || [];
+      var wasRunning = (job.hosted_before || []).filter(function (h) { return h.running; }).length;
+      if (stopped.length) {
+        st.push('<div class="upd-box warn">更新完成（v' + esc(job.from_version || '?') + ' → v' + esc(job.to_version || '?') + '，' + esc(job.finished_at || '') + '），但有 ' + stopped.length + ' 个托管服务更新后未运行：' +
+          stopped.map(function (x) { return '<b>' + esc(x.title || x.name) + '</b>' + (x.unit ? '（' + esc(x.unit) + '）' : (x.project ? '（docker · ' + esc(x.project) + '）' : '')); }).join('、') +
+          '，请到对应页面检查是否需要手动启动。</div>');
+      } else {
+        st.push('<div class="upd-box ok">更新完成（v' + esc(job.from_version || '?') + ' → v' + esc(job.to_version || '?') + '，' + esc(job.finished_at || '') + '）；已核对更新前运行中的 ' + wasRunning + ' 个托管服务' +
+          (job.hosted_checked ? '，均保持运行。' : '。') + '</div>');
+      }
+    } else if (job.state === 'failed') {
+      st.push('<div class="upd-box err">更新失败：' + esc(job.error || ('install.sh 退出码 ' + (job.rc == null ? '?' : job.rc))) + '（' + esc(job.finished_at || '') + '）</div>');
+    }
+    $('ab-upd-status').innerHTML = st.join('');
+    $('ab-hosted').innerHTML = abHostedHtml(u.hosted);
+    var logEl = $('ab-log');
+    if (job.log_tail) { logEl.style.display = ''; logEl.textContent = job.log_tail; }
+    else { logEl.style.display = 'none'; logEl.textContent = ''; }
+    var runBtn = $('btn-upd-run');
+    if (runBtn) {
+      runBtn.disabled = !!S.upgrading || !!S.upgradeDownloading || job.state === 'running';
+      if (S.upgradeDownloading) { /* 下载进度由进度轮询负责更新按钮文案 */ }
+      else if (S.upgrading || job.state === 'running') setBtnHtml(runBtn, '<span class="spin"></span> 正在更新并重启 oxctl…');
+      else setBtnHtml(runBtn, '从 GitHub 覆盖更新');
+    }
+  }
+
   function renderAll() {
     if (!S.state) return;
-    renderDashboard(); renderHeader(); renderTemplates(); renderServices(); renderApps(); renderHistory(); renderGuard();
+    renderDashboard(); renderHeader(); renderTemplates(); renderServices(); renderApps(); renderHistory(); renderGuard(); renderAbout();
   }
 
   async function load(quiet) {
@@ -411,9 +498,47 @@
       if (d.app.api_token) { S.token = d.app.api_token; localStorage.setItem('oxctl_token', S.token); }
       $('tok').classList.remove('show');
       renderAll();
+      var uj = (d.update || {}).job || {};
+      if (uj.state === 'running' && !S.upgrading) startUpgradePoll();
     } catch (e) {
       if (!quiet) showErr(e);
     }
+  }
+
+  // ---------- 从 GitHub 覆盖更新 oxctl ----------
+  function startUpgradePoll() {
+    if (S.upgrading) return;
+    S.upgrading = true;
+    renderAbout();
+    (async function () {
+      for (var i = 0; i < 120; i++) {
+        await new Promise(function (res) { setTimeout(res, 1000); });
+        try {
+          var d = await api('api/state');
+          S.state = d;
+          renderAll();
+          var job = (d.update || {}).job || {};
+          if (job.state && job.state !== 'running' && job.state !== 'idle') {
+            S.upgrading = false;
+            if (job.state === 'done') {
+              var stopped = job.stopped_after || [];
+              if (stopped.length) {
+                toast('更新完成，但有 ' + stopped.length + ' 个托管服务未运行：' + stopped.map(function (x) { return x.title || x.name; }).join('、'), 'warn', 8000);
+              } else {
+                toast('更新完成：v' + (job.to_version || '?') + '，oxctl 已重启', 'ok', 6000);
+              }
+            } else {
+              toast('更新失败：' + (job.error || '详见「关于」页日志'), 'err', 8000);
+            }
+            await load(true);
+            return;
+          }
+        } catch (e) { /* 重启期间服务不可用，继续等待 */ }
+      }
+      S.upgrading = false;
+      toast('等待更新结果超时，请稍后刷新页面查看', 'warn', 6000);
+      await load(true);
+    })();
   }
 
   // ---------- 操作 ----------
@@ -690,6 +815,89 @@
     if (e.target === $('disc-modal') || e.target.classList.contains('dmodal-wrap') || e.target.classList.contains('dmodal-mask')) closeDisclaimer();
   });
   $('btn-show-disc').onclick = function (e) { if (e) e.preventDefault(); showDisclaimer(); };
+  function updMirror() {
+    var m = $('upd-mirror');
+    return m ? (m.value || '').trim() : '';
+  }
+  $('btn-upd-check').onclick = async function () {
+    var b = this;
+    b.disabled = true;
+    b.innerHTML = '<span class="spin"></span> 检查中…';
+    try {
+      var r = await api('api/update/check', { method: 'POST', body: { mirror: updMirror() } });
+      if (r.update_available) {
+        toast('发现更新：GitHub ' + (r.latest_version ? 'v' + r.latest_version : 'main') + (r.latest_commit ? '（' + r.latest_commit.slice(0, 7) + '）' : '') + '，' + (r.update_reason || ''), 'warn', 5000);
+      } else {
+        toast('已是最新版本（v' + r.current_version + '）', 'ok', 4000);
+      }
+    } catch (e) { showErr(e); }
+    b.disabled = false;
+    b.textContent = '检查更新';
+    await load(true);
+  };
+  $('btn-upd-run').onclick = async function () {
+    if (!S.state || S.upgrading || S.upgradeDownloading) return;
+    var u = S.state.update || {};
+    var job = u.job || {};
+    if (job.state === 'running') { toast('已有更新任务正在执行，请稍候', 'warn'); startUpgradePoll(); return; }
+    var hosted = u.hosted || [];
+    var running = hosted.filter(function (h) { return h.running; });
+    var mirror = updMirror();
+    var lines = [
+      '从 GitHub（' + u.repo + ' ' + u.branch + '）下载源码覆盖更新 oxctl？',
+      '',
+      '当前版本：v' + u.current_version + (u.latest_version ? '；GitHub：v' + u.latest_version + (u.latest_commit ? '（' + u.latest_commit.slice(0, 7) + '）' : '') : ''),
+      '下载方式：' + (mirror ? ('经加速前缀 ' + mirror + ' 拼接 GitHub 地址') : '直连 GitHub（未填加速前缀）'),
+      '将覆盖 /usr/local/oxctl、systemd 单元、nginx 路由与 CLI；保留 /var/lib/oxctl 数据与已部署应用。',
+      '',
+      '提醒：更新只重启 oxctl 自身（面板与 /oxapp 路由约 10 秒不可用），不会主动停止 oxctl 寄生服务。'
+    ];
+    if (hosted.length) {
+      lines.push('当前托管/注入服务 ' + hosted.length + ' 个，运行中 ' + running.length + ' 个' +
+        (running.length ? '：' + running.map(function (h) { return h.title; }).join('、') : '') + '。');
+      lines.push('更新结束后会自动核对它们是否仍在运行；若有被停止，会在「关于」页提示。');
+    } else {
+      lines.push('当前没有由 oxctl 托管或注入的服务。');
+    }
+    if (!confirm(lines.join('\n'))) return;
+    var b = this;
+    var spin = '<span class="spin"></span> ';
+    S.upgradeDownloading = true;
+    b.disabled = true;
+    setBtnHtml(b, spin + '准备下载…');
+    // 下载在 POST /api/upgrade 内同步进行；同时轮询进度，把字节数/停滞秒数显示在按钮里
+    var timer = setInterval(async function () {
+      try {
+        var pr = (await api('api/upgrade/progress')).progress;
+        if (!pr || !pr.active) return;
+        if (pr.phase === 'download') {
+          var txt = '下载中 ';
+          if (pr.total > 0) txt += Math.min(100, Math.floor(pr.bytes * 100 / pr.total)) + '% · ';
+          txt += fmtBytes(pr.bytes);
+          if (pr.total > 0) txt += ' / ' + fmtBytes(pr.total);
+          if (pr.stalled_sec >= 3) txt += ' · 停滞 ' + Math.floor(pr.stalled_sec) + ' 秒';
+          setBtnHtml(b, spin + esc(txt));
+        } else if (pr.phase === 'prepare') {
+          setBtnHtml(b, spin + '解压校验中…');
+        } else if (pr.phase === 'starting') {
+          setBtnHtml(b, spin + '启动安装…');
+        }
+      } catch (e) { /* 忽略进度查询失败，继续等 POST 返回 */ }
+    }, 400);
+    try {
+      var r = await api('api/upgrade', { method: 'POST', body: { mirror: mirror } });
+      clearInterval(timer);
+      S.upgradeDownloading = false;
+      if (r.update) S.state.update = r.update;
+      toast('已开始更新：v' + r.from_version + ' → v' + r.to_version + '，oxctl 即将重启…', 'warn', 6000);
+      startUpgradePoll();
+    } catch (e) {
+      clearInterval(timer);
+      S.upgradeDownloading = false;
+      showErr(e);
+      await load(true);
+    }
+  };
   $('btn-tpl-check').onclick = async function () {
     var b = this;
     b.disabled = true;
@@ -757,5 +965,13 @@
   }, 15000);
 
   // init
+  (function () {
+    var m = $('upd-mirror');
+    if (!m) return;
+    try { m.value = localStorage.getItem('oxctl_gh_mirror') || ''; } catch (e) { /* ignore */ }
+    m.addEventListener('input', function () {
+      try { localStorage.setItem('oxctl_gh_mirror', m.value.trim()); } catch (e) { /* ignore */ }
+    });
+  })();
   load().then(function () { connectWs(); initDisclaimer(); });
 })();

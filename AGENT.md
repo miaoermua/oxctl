@@ -37,6 +37,8 @@ print(out.read().decode())
 
 **A. 整包重装（推荐，幂等）**：把仓库同步到目标机任意目录，`sudo bash deploy/install.sh`。它会部署 `/usr/local/oxctl`、写 systemd 单元、注入 nginx 并追加 `ng.conf.zip`、写 appcenter 四表注册、装 CLI，最后自检 health / `/oxctl/` / entry。
 
+**C. 面板「关于」页覆盖更新**（导航栏最底部）：从 GitHub `main` 下载源码并跑 `deploy/install.sh`（`POST /api/upgrade`；可选自己填写的 GitHub 加速前缀 `mirror`，后端只拼 `mirror + 原始地址`，不内置）。下载校验在请求线程同步完成，随后经 `systemd-run --unit=oxctl-upgrade --collect` 以独立单元执行安装脚本（先 `sleep 1.5` 再 install，避免重启 oxctl 时把自己杀掉），结果写 `/var/lib/oxctl/upgrade-state.json`、日志写 `upgrade.log`；升级前记录由 oxctl 托管的服务/注入应用，升级后自动核对 `stopped_after`。下载进度经 `GET /api/upgrade/progress` 显示在按钮里（字节数、停滞秒数）。注意：该流程按 GitHub 上已推送的 `main` 覆盖本地，未推送的本地改动会被覆盖。
+
 **B. 只改前端或后端的热更新**（不重跑 install）：
 
 1. SFTP 上传并**校验字节数**（曾出现 0 字节，见踩坑）。

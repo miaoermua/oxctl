@@ -32,6 +32,10 @@
         <svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" aria-hidden="true"><path d="M11.892 3.038C10.042 4.652 7.322 6 5 6v7c0 2.236.77 3.861 1.987 5.106 1.243 1.274 2.997 2.194 5.01 2.889l.022.008c2.005-.7 3.754-1.622 4.995-2.895C18.229 16.861 19 15.236 19 13V6c-2.32 0-5.032-1.338-6.892-2.962a.17.17 0 00-.216 0zM10.59 1.52a2.17 2.17 0 012.82 0l.008.007C15.058 2.961 17.323 4 19 4a2 2 0 012 2v7c0 2.764-.98 4.889-2.554 6.504-1.547 1.588-3.625 2.64-5.777 3.39l-.008.003a2 2 0 01-1.327-.015c-2.154-.745-4.231-1.794-5.778-3.378C3.979 17.889 3 15.764 3 13V6a2 2 0 012-2c1.676 0 3.952-1.049 5.582-2.473l.008-.007zm5.117 7.773a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0l-2-2a1 1 0 111.414-1.414L11 12.586l3.293-3.293a1 1 0 011.414 0z"/></svg>
         <span>隐私与更新</span>
       </button>
+      <button class="nav-item nav-about" data-tab="about">
+        <svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 2a8 8 0 110 16 8 8 0 010-16zm0 3.25a1.35 1.35 0 100 2.7 1.35 1.35 0 000-2.7zM10.9 10.4h2.2v6.6h-2.2v-6.6z"/></svg>
+        <span>关于</span>
+      </button>
     </nav>
   </aside>
 
@@ -224,6 +228,38 @@
           <h2>当前外联连接（conntrack 快照）</h2>
           <p class="hint" style="margin-bottom:4px">从 <code>/proc/net/nf_conntrack</code> 汇总的非内网目的地；拦截生效后，对应域名的新连接应消失（已有长连接需等超时或重启服务）。</p>
           <pre class="code" id="st-conntrack">—</pre>
+        </div>
+      </section>
+
+      <!-- ============ 关于 ============ -->
+      <section class="panel" id="panel-about">
+        <div class="card flat">
+          <h2>关于 oxctl</h2>
+          <p class="hint">按与 fnOS 原生应用相似的方式构建（应用中心 + 桌面图标 + iframe 展示）；纯 Python 标准库实现，不依赖第三方包。</p>
+          <div class="kv">
+            <div class="item"><div class="k">当前版本</div><div class="v" id="ab-ver">—</div></div>
+            <div class="item"><div class="k">数据目录</div><div class="v" id="ab-data">—</div></div>
+            <div class="item"><div class="k">上游仓库</div><div class="v"><a href="https://github.com/miaoermua/oxctl" target="_blank" rel="noopener">miaoermua/oxctl</a> · main 分支</div></div>
+            <div class="item"><div class="k">许可证</div><div class="v">GPL-3.0-or-later</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>从 GitHub 更新 <span class="tag primary">覆盖安装</span></h2>
+          <p class="hint">从 GitHub <code>main</code> 分支下载最新源码并执行 <code>deploy/install.sh</code>，覆盖 <code>/usr/local/oxctl</code>、systemd 单元、nginx 路由与 CLI；保留 <code>/var/lib/oxctl</code> 数据与已部署应用。更新只重启 oxctl 自身（面板与 <code>/oxapp/</code> 路由会短暂不可用，完成后自动恢复）；oxctl 托管的系统服务、注入应用与 Docker 应用是独立单元 / 容器，<b>不会被停止</b>，更新结束后会自动核对并在下方提示是否有异常。</p>
+          <div class="form-grid" style="margin-top:8px">
+            <div class="field col-8"><label>GitHub 加速前缀（可选，留空直连）</label><input id="upd-mirror" class="mono" placeholder="https://gh-proxy.com/" autocomplete="off" spellcheck="false"></div>
+          </div>
+          <div class="tpl-note" style="margin-top:6px">加速地址由你自行填写（不内置预留），oxctl 只把它拼在 GitHub 原始地址前面。示例：填 <code>https://gh-proxy.com/</code> 时实际请求 <code>https://gh-proxy.com/https://codeload.github.com/miaoermua/oxctl/tar.gz/refs/heads/main</code>；留空则直连 GitHub。</div>
+          <div class="toolbar" style="margin-top:16px;margin-bottom:0">
+            <button class="btn" id="btn-upd-check">检查更新</button>
+            <button class="btn primary" id="btn-upd-run">从 GitHub 覆盖更新</button>
+            <span class="grow"></span>
+            <span class="tip" id="ab-checked-at">尚未检查更新</span>
+          </div>
+          <div id="ab-upd-status"></div>
+          <div class="upd-hosted" id="ab-hosted"></div>
+          <pre class="code" id="ab-log" style="display:none"></pre>
         </div>
       </section>
     </div>

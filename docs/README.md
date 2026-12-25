@@ -64,8 +64,9 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | `/opt/oxctl-apps/<name>/` | 模板应用的程序与配置目录（`bin/`、`start.sh`、`oxctl-ctl.sh`、`docker-compose.yml`、`icon.png`、`icon_64.png`） |
 | `/usr/trim/etc/dockermgr.conf` | fnOS Docker 管理服务配置；docker 类型模板会把 Compose 项目登记进 `projects` 并重启 `dockermgr.service`，卸载时移除 |
 | `/usr/local/bin/oxctl-cli` | CLI |
-| `/var/lib/oxctl/` | 数据目录（权限 700）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl` |
+| `/var/lib/oxctl/` | 数据目录（权限 700）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl`、`upgrade-state.json`、`upgrade.log` |
 | `/etc/systemd/system/oxctl.service` | oxctl 自身 systemd 单元 |
+| `oxctl-upgrade.service`（临时） | 「关于」页从 GitHub 覆盖更新时由 `systemd-run --unit=oxctl-upgrade --collect` 创建的独立单元，执行 `deploy/install.sh` 后自动回收（避免重启 oxctl 时杀掉更新进程） |
 | `/etc/systemd/system/oxctl-<name>.service` | 面板新建的自建服务的单元 |
 | `/etc/systemd/system/oxapp-<name>.service` | 注入应用自动创建的单元（`exec` 模式） |
 | `/etc/hosts` | 遥测/更新拦截区块（带 `# >>> oxctl guard begin >>>` 标记） |
@@ -89,7 +90,8 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   "guard": { "telemetry": false, "update": false, "docker": false },
   "timers_original": null,
   "history": [],
-  "template_latest": {}
+  "template_latest": {},
+  "self_update": {}
 }
 ```
 
@@ -100,9 +102,13 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   - `timers_original`：首次开启 `update` 拦截前的 apt 定时器 enabled 状态（用于关闭拦截时还原）。
   - `history`：操作历史，最多保留最近 80 条（`ts`、`action`、`detail`、`actor`）。
   - `template_latest`：应用模板最近一次上游版本检查结果 `{ "<id>": { "version": "...", "checked_at": "..." } }`（失败时为 `error`）。
+  - `self_update`：「关于」页最近一次检查 GitHub 的结果：`{ "checked_at", "remote_version", "remote_sha256", "commit", "commit_title", "commit_time", "mirror" }`；是否可更新在读取时按当前本地 `oxctl.py` 的 sha256 实时比较。
   - 模板创建的应用在 `apps[]` 中额外带 `template`、`template_version`、`template_inputs`、`template_kind` 等字段，见 [templates.md](templates.md)。
 - **`oxctl.log`**：启动/停止日志与 HTTP 访问日志、异常堆栈。
 - **`hosts.before-oxctl`**：首次写入 `/etc/hosts` 拦截区块前的原始备份。
+- **`upgrade-state.json`**：「关于」页覆盖更新的任务状态（`state`：`running`/`done`/`failed`、`from_version`、`to_version`、`commit`、`mirror`、`hosted_before` 升级前寄生服务快照、`stopped_after` 升级后未运行的寄生服务、`hosted_checked`、`rc`、`error`、`started_at`、`finished_at`）。由独立单元 `oxctl-upgrade.service` 写入，重启后保留用于展示结果。
+- **`upgrade.log`**：自更新 `deploy/install.sh` 的完整输出与核对结果，供失败排查（`/api/state.update.job.log_tail` 返回末尾）。
+- **`tmp/oxctl-self-*`**：自更新暂存目录（下载的 tar.gz、解压源码、`run-upgrade.sh`），完成后清理源码目录，下一次更新开始时清掉全部旧目录。
 
 ## 快速开始
 

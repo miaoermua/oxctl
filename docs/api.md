@@ -81,6 +81,10 @@
 | POST | `/api/templates/{id}/install` | 是 | 按模板部署为 fnOS 原生应用 |
 | POST | `/api/templates/{id}/update` | 是 | 按模板当前版本重新部署并重启 |
 | DELETE | `/api/templates/{id}` | 是 | 卸载模板应用（含数据目录） |
+| GET | `/api/update` | 是 | oxctl 自更新状态（版本、升级任务、寄生服务快照） |
+| GET | `/api/upgrade/progress` | 是 | 自更新实时进度（下载字节 / 停滞秒数） |
+| POST | `/api/update/check` | 是 | 检查 GitHub `main` 最新版本/提交（可选 `mirror` 加速前缀） |
+| POST | `/api/upgrade` | 是 | 从 GitHub `main` 覆盖更新 oxctl |
 | GET | `/api/guard` | 是 | 遥测/更新拦截状态 |
 | POST | `/api/guard` | 是 | 设置拦截开关并应用 |
 | POST | `/api/guard/apply` | 是 | 按当前开关重新应用（不修改开关） |
@@ -160,6 +164,7 @@
   "services": [ /* 见下文「services 列表元素」 */ ],
   "apps": [ /* 见 apps.md「应用对象字段」 */ ],
   "guard": { /* 见「guard 状态对象」 */ },
+  "update": { /* 见「自更新接口（关于页）」 */ },
   "history": [
     {"ts": "2026-12-25 10:00:00", "action": "guard", "detail": "{...}", "actor": "ui"}
   ]
@@ -435,6 +440,89 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 ### DELETE `/api/templates/{id}`
 
 删除对应应用（桌面入口、appcenter 记录、unit、`/vol1/@appdata/<name>`）并清理 `/opt/oxctl-apps/<name>`；Docker 模板先执行 `docker compose -p <project> down --remove-orphans` 并从 `dockermgr.conf` 注销项目。返回 `{"ok":true,"removed":"<name>","template":"<id>"}`。
+
+## 自更新接口（关于页）
+
+面板「关于」页（`#panel-about`，导航栏最底部）用于查看版本并从 GitHub `main` 分支覆盖更新 oxctl：下载 codeload tar.gz → 解压校验 → 由独立 systemd 单元 `oxctl-upgrade.service`（`systemd-run --unit=oxctl-upgrade --collect`）执行 `deploy/install.sh`，因此重启 `oxctl.service` 不会中断更新进程；`/var/lib/oxctl` 数据与已部署应用保持不变。
+
+**GitHub 加速前缀（可选）**：不内置预留，由调用方自行填写，后端只做 `mirror + GitHub 原始地址` 拼接（末尾自动补 `/`），留空直连。`{"mirror":"https://gh-proxy.com/"}` 时实际请求示例：
+`https://gh-proxy.com/https://raw.githubusercontent.com/miaoermua/oxctl/main/app/server/oxctl.py`、`https://gh-proxy.com/https://codeload.github.com/miaoermua/oxctl/tar.gz/refs/heads/main`。
+
+### GET `/api/update`
+
+返回当前版本、上次检查结果、最近一次升级任务与 oxctl 寄生服务快照（不联网；`/api/state` 的 `update` 字段与此一致）：
+
+```json
+{
+  "ok": true,
+  "current_version": "1.0.0",
+  "repo": "miaoermua/oxctl",
+  "branch": "main",
+  "repo_url": "https://github.com/miaoermua/oxctl",
+  "checked_at": "2026-12-25 16:00:00",
+  "latest_version": "1.0.1",
+  "latest_sha256": "<sha256>",
+  "latest_commit": "<40位sha>",
+  "latest_commit_title": "feat: ...",
+  "latest_commit_time": "2026-12-25T08:00:00Z",
+  "update_available": true,
+  "update_reason": "版本更新",
+  "mirror": "https://gh-proxy.com/",
+  "job": {
+    "state": "done",
+    "started_at": "2026-12-25 16:00:00",
+    "finished_at": "2026-12-25 16:00:12",
+    "from_version": "1.0.0",
+    "to_version": "1.0.1",
+    "commit": "<7位或完整sha>",
+    "commit_title": "",
+    "rc": 0,
+    "error": "",
+    "hosted_before": [ /* 升级前寄生服务快照 */ ],
+    "stopped_after": [ /* 升级前运行、升级后未运行的寄生服务 */ ],
+    "hosted_checked": true,
+    "log_tail": "<upgrade.log 末尾>"
+  },
+  "hosted": [
+    { "kind": "service", "name": "demo", "title": "演示服务", "unit": "oxctl-demo.service", "docker": false, "project": "", "running": true },
+    { "kind": "app", "name": "peerbanhelper", "title": "PeerBanHelper", "unit": "", "docker": true, "project": "peerbanhelper", "running": true }
+  ]
+}
+```
+
+- `job.state`：`idle` / `running` / `done` / `failed`。
+- `update_available` 实时比较：GitHub `APP_VERSION` 更高，或远端 `oxctl.py` 的 sha256 与本地文件不同即视为有更新（`update_reason` 为 `版本更新` 或 `main 分支代码有变更`）；升级完成后 sha256 一致自动变为已是最新。
+- `hosted`（oxctl 寄生服务）= `state.services` 中登记的 systemd 托管服务 + `state.apps` 中带 `unit` 或 `docker` 的注入应用。它们各自是独立 unit / 容器，**升级 oxctl 不会停止它们**；`stopped_after` 是升级结束后自动核对出的异常项（`systemctl is-active` / `docker ps`），前端会提示。
+- `progress` 为下载/准备阶段的实时进度，与 `GET /api/upgrade/progress` 同结构：
+
+```json
+{"ok": true, "progress": {"active": true, "phase": "download", "bytes": 123456, "total": 0, "stalled_sec": 0.4, "elapsed_sec": 2.1, "error": ""}}
+```
+
+`phase`：`download`（流式下载中，`bytes` 为已下载字节；`total` 取响应 `Content-Length`，codeload 通常不返回为 0）→ `prepare`（解压校验）→ `starting`（systemd-run 启动安装）→ `started` / `failed`（`active=false`）。`stalled_sec` 为距最近一次进度更新的秒数，前端在按钮里显示下载字节并在 `stalled_sec ≥ 3` 时追加「停滞 N 秒」，用于判断网络是否卡住。下载在 `POST /api/upgrade` 的请求线程内同步进行，进度接口由另一线程响应（服务为多线程 HTTP）。
+
+### POST `/api/update/check`
+
+```json
+{ "mirror": "https://gh-proxy.com/" }
+```
+
+读取 `https://raw.githubusercontent.com/miaoermua/oxctl/main/app/server/oxctl.py` 解析 `APP_VERSION` 与 sha256，并从 `https://github.com/miaoermua/oxctl/commits/main.atom` 读取最新提交（atom 失败不影响检查；不调用 `api.github.com`，避免未认证 403 限流）。结果写入 `state.json.self_update`，记历史 `self.check`。返回 `GET /api/update` 同结构，另带 `hosted`。GitHub 请求失败返回 502；`mirror` 非 `http(s)://` 返回 502（`error` 说明原因）。同步执行，通常数秒。
+
+### POST `/api/upgrade`
+
+```json
+{ "mirror": "" }
+```
+
+同步完成：清理旧 `tmp/oxctl-self-*` → 下载 codeload tar.gz（走 `mirror`，期间可通过 `GET /api/upgrade/progress` 读取字节进度）→ 解压并校验必含文件（`deploy/install.sh`、`deploy/oxctl.service`、nginx 配置、`app/server/oxctl.py`、`oxctl-cli`、前端文件）→ 记录寄生服务快照写 `upgrade-state.json` → 写 `run-upgrade.sh` 并以 `systemd-run` 启动 `oxctl-upgrade.service`（脚本 `sleep 1.5` 后执行 `deploy/install.sh`，输出追加到 `upgrade.log`；结束后把任务置为 `done`/`failed`，核对升级前运行中的寄生服务并写 `stopped_after`）。随后 oxctl 重启，前端轮询 `/api/state` 直到 `job.state` 变为 `done`/`failed`。
+
+- 200：`{"ok":true,"started":true,"from_version":"1.0.0","to_version":"1.0.1","commit":"…","commit_title":"…","note":"…","hosted":[...],"update":{...}}`
+- 400：`mirror` 非 http(s)
+- 403：非 root 运行
+- 409：已有 `oxctl-upgrade.service` 正在执行
+- 500：`systemd-run` 启动失败
+- 502：下载 / 解压 / 校验失败
 
 ## 拦截（guard）接口
 

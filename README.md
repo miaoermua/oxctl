@@ -7,6 +7,7 @@ fnOS 的本地底层组件管理面板：**直接命令注入**，不走 fpk / f
 - 管理 systemd 服务、三方应用注入（静态目录 / 反向代理 + 自动建 unit）、遥测与更新拦截（/etc/hosts + 定时器）
 - **应用模板**（「应用」页）：内置 EasyTier Web 控制台、Tailscale、PeerBanHelper（Docker）、Cloudflare Tunnel（cloudflared）、DDNS-GO、AdGuard Home、Immich（Docker）、qBittorrent、Transmission 等模板，一键部署为 fnOS 原生应用（应用中心 + 桌面图标 + `/oxapp/` 路由）；Docker 应用自动登记到 fnOS「Docker → Compose」并支持在 fnOS 与 oxctl 两侧启停，支持检查上游版本、保留数据更新与卸载；GitHub Actions 机器人每日检查上游版本并自动提交更新模板
 - 仪表板展示本机系统环境（不做资源占用采样）；状态同步走原生 WebSocket（`/oxctl/websocket?type=main`，与 fnOS 官方同协议），无轮询与手动刷新
+- **关于**（导航栏最底部）：查看版本并从 GitHub `main` 分支覆盖更新 oxctl——下载进度（字节数 / 停滞秒数）实时显示在按钮里；可选 GitHub 加速前缀（不内置预留，自己填写并拼接，如 `https://gh-proxy.com/`）；只重启 oxctl 自身，更新结束后自动核对由 oxctl 托管 / 注入的服务是否仍在运行，有异常会在页面提示
 - 首次打开显示免责声明弹窗（对齐 fnOS Semi Modal），提示 oxctl 以 root 权限运行；可在仪表板「运行权限」处再次查看
 - 仅用系统自带 python3 标准库，无第三方依赖（仅应用模板检查/部署时访问上游发布源）
 
@@ -37,6 +38,10 @@ oxctl-cli tpl-install peerbanhelper
 oxctl-cli tpl-check
 oxctl-cli tpl-update easytier-web
 oxctl-cli tpl-rm peerbanhelper
+
+# 自更新（关于页同款；可选加速前缀，自己拼接）
+oxctl-cli upgrade-check
+oxctl-cli upgrade https://gh-proxy.com/
 ```
 
 ## 文档

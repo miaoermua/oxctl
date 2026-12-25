@@ -35,6 +35,8 @@
 | `tpl-install <id> [key=value ...]` | `POST /api/templates/<id>/install` | 按模板部署（超时 900s） |
 | `tpl-update <id>` | `POST /api/templates/<id>/update` | 重新部署并重启（超时 900s） |
 | `tpl-rm <id>` | `DELETE /api/templates/<id>` | 卸载模板应用 |
+| `upgrade-check [mirror]` | `POST /api/update/check` | 检查 GitHub `main` 最新版本（可选加速前缀，超时 900s） |
+| `upgrade [mirror]` | `POST /api/upgrade` | 从 GitHub `main` 覆盖更新 oxctl（会重启服务，超时 900s） |
 | `help`（或无参数 / 未知子命令） | `GET /api/help` | 后端自带帮助，含全部接口说明 |
 
 ## state
@@ -197,6 +199,19 @@ oxctl-cli tpl-rm peerbanhelper
 - `tpl-install` 的 `key=value` 会组装为 `{"inputs":{...}}` 请求体；不传则使用模板默认值。
 - `tpl-install` / `tpl-update` 可能下载二进制或拉取 Docker 镜像，curl 超时放宽到 900 秒。
 - 模板与参数说明见 [templates.md](templates.md)。
+
+## 自更新（关于页）
+
+```bash
+oxctl-cli upgrade-check                             # 直连 GitHub
+oxctl-cli upgrade-check https://gh-proxy.com/       # 可选加速前缀，由自己拼接（不内置预留）
+oxctl-cli upgrade https://gh-proxy.com/
+```
+
+- 加速前缀原样作为 `{"mirror": "..."}` 发送，后端只做「前缀 + GitHub 原始地址」拼接（末尾自动补 `/`），例：`https://gh-proxy.com/https://codeload.github.com/miaoermua/oxctl/tar.gz/refs/heads/main`；留空直连。前缀需以 `http://` 或 `https://` 开头。
+- `upgrade` 返回后 oxctl 会重启（约数秒），之后用 `oxctl-cli state` 查看 `update.job`（`state`、`stopped_after` 等），或查看 `/var/lib/oxctl/upgrade.log`。
+- 只重启 oxctl 自身；托管服务与注入应用不会被停止，升级结束后自动核对（`stopped_after` 非空表示有寄生服务未运行）。
+- 进度查看：面板「关于」页按钮内实时显示下载字节/停滞秒数（`GET /api/upgrade/progress`）。
 
 ## help
 

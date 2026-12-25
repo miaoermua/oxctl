@@ -12,6 +12,7 @@
 import argparse
 import base64
 import hashlib
+import html
 import http.client
 import json
 import mimetypes
@@ -105,6 +106,24 @@ TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
 # fnOS Docker 管理服务（dockermgr）的工程清单：docker 类型模板部署后登记到 projects，
 # 重启 dockermgr.service 后 fnOS「Docker -> Compose」列表即可看到并启停。
 DOCKERMGR_CONF = "/usr/trim/etc/dockermgr.conf"
+
+# oxctl 自更新（关于页「从 GitHub 覆盖更新」）：从 main 分支下载 codeload tar.gz，
+# 由独立 systemd 单元（systemd-run）执行 deploy/install.sh，避免 install.sh 重启
+# oxctl.service 时把更新进程自己杀掉。不用 api.github.com（未认证容易 403 限流）。
+SELF_REPO = "miaoermua/oxctl"
+SELF_BRANCH = "main"
+SELF_REPO_URL = "https://github.com/%s" % SELF_REPO
+SELF_RAW_BASE = "https://raw.githubusercontent.com/%s/%s" % (SELF_REPO, SELF_BRANCH)
+SELF_TARBALL_URL = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (SELF_REPO, SELF_BRANCH)
+SELF_ATOM_URL = "https://github.com/%s/commits/%s.atom" % (SELF_REPO, SELF_BRANCH)
+SELF_VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*"([^"]+)"', re.M)
+SELF_SOURCE_FILES = [
+    "deploy/install.sh", "deploy/oxctl.service", "deploy/oxctl.nginx.conf", "deploy/oxctl-apps.nginx.conf",
+    "app/server/oxctl.py", "app/server/oxctl-cli",
+    "app/ui/www/index.html", "app/ui/www/app.js", "app/ui/www/style.css", "app/ui/www/icon.png",
+]
+UPGRADE_JOB_FILE = "upgrade-state.json"
+UPGRADE_LOG_FILE = "upgrade.log"
 
 
 def now_str():
@@ -244,6 +263,8 @@ class Ctx:
         self.lock = threading.RLock()
         self.tpl_lock = threading.Lock()
         self.docker_lock = threading.Lock()
+        self.upg_lock = threading.Lock()
+        self.upgrade_progress = None  # 自更新实时进度（下载字节等），供「关于」页按钮内轮询显示
         self.log_path = os.path.join(data_dir, "oxctl.log")
         os.makedirs(data_dir, exist_ok=True)
         self.token = self._load_token()
@@ -2007,14 +2028,26 @@ def _http_get_json(url, timeout=20):
         raise TemplateError("请求上游失败：%s（%s）" % (url, e))
 
 
-def _http_download(url, dest, timeout=300):
+def _http_download(url, dest, timeout=300, progress=None):
+    """流式下载到 dest。progress(done, total) 可选：每读取一块回调一次（total 为 Content-Length，未知时为 0）。"""
     try:
         with _http_request(url, timeout=timeout) as r, open(dest, "wb") as f:
+            total = 0
+            try:
+                total = int(r.headers.get("Content-Length") or 0)
+            except Exception:
+                total = 0
+            done = 0
+            if progress:
+                progress(done, total)
             while True:
                 b = r.read(64 * 1024)
                 if not b:
                     break
                 f.write(b)
+                done += len(b)
+                if progress:
+                    progress(done, total)
     except urllib.error.HTTPError as e:
         raise TemplateError("下载失败 HTTP %s：%s" % (e.code, url))
     except Exception as e:
@@ -2537,6 +2570,497 @@ def uninstall_template(ctx, tid, actor="ui"):
         return 200, {"ok": True, "removed": name, "template": tid}
 
 
+# ---------- oxctl 自更新（关于页：从 GitHub 覆盖更新） ----------
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _self_local_file():
+    return os.path.abspath(__file__)
+
+
+def _self_local_sha():
+    try:
+        return _sha256_file(_self_local_file())
+    except Exception:
+        return ""
+
+
+def _norm_self_mirror(v):
+    """GitHub 加速前缀：由用户自行填写（不预留内置地址），oxctl 只做「前缀 + GitHub 原始地址」拼接。
+    例：https://gh-proxy.com/ + https://codeload.github.com/... ；留空表示直连。"""
+    v = _clean(v, 300).strip()
+    if not v:
+        return ""
+    if not re.match(r"^https?://", v, re.I):
+        raise TemplateError("加速地址需以 http:// 或 https:// 开头：%s" % v)
+    if not v.endswith("/"):
+        v += "/"
+    return v
+
+
+def _self_url(url, mirror=""):
+    return (mirror + url) if mirror else url
+
+
+def _self_remote_info(mirror="", timeout=25):
+    """读取 GitHub main 分支：oxctl.py 的 APP_VERSION + 文件 sha256，以及 atom 里最新提交（尽力而为）。
+    mirror 为可选的加速前缀（前缀 + 原始 URL）。不用 api.github.com（未认证容易 403 限流）。
+    网络失败抛 TemplateError。"""
+    mirror = _norm_self_mirror(mirror) if mirror else ""
+    raw_url = _self_url(SELF_RAW_BASE + "/app/server/oxctl.py", mirror)
+    try:
+        with _http_request(raw_url, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        raise TemplateError("请求 GitHub 失败 HTTP %s：%s" % (e.code, raw_url))
+    except Exception as e:
+        raise TemplateError("请求 GitHub 失败：%s（%s）" % (e, raw_url))
+    m = SELF_VERSION_RE.search(raw.decode("utf-8", "replace"))
+    if not m:
+        raise TemplateError("GitHub 返回的 oxctl.py 中未找到 APP_VERSION")
+    info = {
+        "remote_version": m.group(1).strip(),
+        "remote_sha256": hashlib.sha256(raw).hexdigest(),
+        "commit": "", "commit_title": "", "commit_time": "",
+        "mirror": mirror,
+    }
+    try:
+        with _http_request(_self_url(SELF_ATOM_URL, mirror), timeout=timeout, accept="application/atom+xml") as r:
+            atom = r.read().decode("utf-8", "replace")
+        entries = atom.split("<entry>")
+        if len(entries) > 1:
+            first = entries[1].split("</entry>")[0]
+            mc = re.search(r"Commit/([0-9a-f]{40})", first)
+            mt = re.search(r"<title>\s*(.*?)\s*</title>", first, re.S)
+            mu = re.search(r"<updated>([^<]+)</updated>", first)
+            if mc:
+                info["commit"] = mc.group(1)
+            if mt:
+                info["commit_title"] = html.unescape(re.sub(r"\s+", " ", mt.group(1))).strip()[:200]
+            if mu:
+                info["commit_time"] = mu.group(1).strip()
+    except Exception:
+        pass
+    return info
+
+
+def _self_update_view(ctx):
+    """当前版本 + 上次检查结果（是否可更新按当前本地文件实时计算，升级后自动变为已是最新）。"""
+    last = ctx.state.get("self_update") or {}
+    local_sha = _self_local_sha()
+    avail, reason = False, ""
+    if last.get("remote_version") and _vercmp(last["remote_version"], APP_VERSION) > 0:
+        avail, reason = True, "版本更新"
+    elif last.get("remote_sha256") and local_sha and last["remote_sha256"] != local_sha:
+        avail, reason = True, "main 分支代码有变更"
+    return {
+        "current_version": APP_VERSION,
+        "repo": SELF_REPO,
+        "branch": SELF_BRANCH,
+        "repo_url": SELF_REPO_URL,
+        "checked_at": last.get("checked_at", ""),
+        "latest_version": last.get("remote_version", ""),
+        "latest_sha256": last.get("remote_sha256", ""),
+        "latest_commit": last.get("commit", ""),
+        "latest_commit_title": last.get("commit_title", ""),
+        "latest_commit_time": last.get("commit_time", ""),
+        "update_available": avail,
+        "update_reason": reason,
+        "mirror": last.get("mirror", ""),
+    }
+
+
+def self_hosted_items(ctx):
+    """oxctl 寄生服务快照：托管 systemd 服务 + 注入应用（有 unit 或 docker）。
+    它们各自是独立 systemd 单元 / docker 容器，升级 oxctl 不会停止它们；升级后会再次核对。"""
+    items = []
+    for s in ctx.state.get("services", []):
+        st = unit_status(s["unit"])
+        items.append({
+            "kind": "service", "name": s["name"], "title": s.get("title") or s["name"],
+            "unit": s["unit"], "docker": False, "project": "",
+            "running": st.get("active") == "active",
+        })
+    for a in ctx.state.get("apps", []):
+        docker = a.get("docker") if isinstance(a.get("docker"), dict) else None
+        unit = a.get("unit") or ""
+        if docker:
+            st = _docker_status(docker)
+            items.append({
+                "kind": "app", "name": a["name"], "title": a.get("title") or a["name"],
+                "unit": "", "docker": True, "project": docker.get("project") or a["name"],
+                "running": st.get("active") == "active",
+            })
+        elif unit:
+            st = unit_status(unit)
+            items.append({
+                "kind": "app", "name": a["name"], "title": a.get("title") or a["name"],
+                "unit": unit, "docker": False, "project": "",
+                "running": st.get("active") == "active",
+            })
+    return items
+
+
+def _upgrade_job_path(ctx):
+    return os.path.join(ctx.data_dir, UPGRADE_JOB_FILE)
+
+
+def _read_upgrade_job(ctx):
+    try:
+        d = json.load(open(_upgrade_job_path(ctx), "r", encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_json_atomic(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _log_tail(path, max_lines=60, max_chars=6000):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        return "\n".join(lines[-max_lines:])[-max_chars:]
+    except Exception:
+        return ""
+
+
+def self_update_status(ctx):
+    view = _self_update_view(ctx)
+    job = _read_upgrade_job(ctx)
+    view["job"] = {
+        "state": job.get("state", "idle"),
+        "started_at": job.get("started_at", ""),
+        "finished_at": job.get("finished_at", ""),
+        "from_version": job.get("from_version", ""),
+        "to_version": job.get("to_version", ""),
+        "commit": job.get("commit", ""),
+        "commit_title": job.get("commit_title", ""),
+        "rc": job.get("rc"),
+        "error": job.get("error", ""),
+        "hosted_before": job.get("hosted_before", []),
+        "stopped_after": job.get("stopped_after", []),
+        "hosted_checked": bool(job.get("hosted_checked")),
+        "log_tail": _log_tail(os.path.join(ctx.data_dir, UPGRADE_LOG_FILE)) if job else "",
+    }
+    view["hosted"] = self_hosted_items(ctx)
+    view["progress"] = _upgrade_progress_view(ctx)
+    return view
+
+
+def _upgrade_progress_view(ctx):
+    p = ctx.upgrade_progress
+    if not isinstance(p, dict):
+        return None
+    now = time.time()
+    return {
+        "active": bool(p.get("active")),
+        "phase": p.get("phase", ""),
+        "bytes": int(p.get("bytes") or 0),
+        "total": int(p.get("total") or 0),
+        "stalled_sec": round(max(0.0, now - float(p.get("updated_at") or now)), 1),
+        "elapsed_sec": round(max(0.0, now - float(p.get("started_at") or now)), 1),
+        "error": p.get("error", ""),
+    }
+
+
+def check_self_update(ctx, body=None, actor="ui"):
+    body = body if isinstance(body, dict) else {}
+    try:
+        mirror = _norm_self_mirror(body.get("mirror", ""))
+        info = _self_remote_info(mirror)
+    except TemplateError as e:
+        return 502, {"ok": False, "error": str(e)}
+    with ctx.lock:
+        cached = dict(ctx.state.get("self_update") or {})
+        cached.update(info)
+        cached["checked_at"] = now_str()
+        ctx.state["self_update"] = cached
+        view = _self_update_view(ctx)
+        detail = "当前 v%s，GitHub v%s%s%s" % (
+            APP_VERSION, info["remote_version"],
+            ("（%s）" % info["commit"][:7]) if info.get("commit") else "",
+            ("，加速 %s" % mirror) if mirror else "")
+        ctx.add_history("self.check", detail + ("：有更新" if view["update_available"] else "：已是最新"), actor)
+        ctx.save()
+    hosted = self_hosted_items(ctx)
+    return 200, {"ok": True, **view, "hosted": hosted}
+
+
+def _self_extract_tarball(tgz, dest):
+    """解压 GitHub codeload tar.gz（去掉顶层目录），返回源码根目录。"""
+    os.makedirs(dest, exist_ok=True)
+    total = 0
+    with tarfile.open(tgz, "r:gz") as tf:
+        for m in tf.getmembers():
+            name = m.name[2:] if m.name.startswith("./") else m.name
+            parts = name.split("/", 1)
+            if len(parts) < 2 or not parts[1]:
+                continue
+            rel = parts[1]
+            if rel.startswith("/") or ".." in rel.split("/"):
+                raise TemplateError("压缩包内路径非法：%s" % m.name)
+            target = os.path.join(dest, rel)
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            if not m.isfile():
+                continue
+            total += m.size
+            if total > 200 * 1024 * 1024:
+                raise TemplateError("压缩包解压后过大")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            f = tf.extractfile(m)
+            if f is None:
+                continue
+            with open(target, "wb") as out:
+                shutil.copyfileobj(f, out)
+            os.chmod(target, 0o755 if (m.mode & 0o111) else 0o644)
+    return dest
+
+
+def _self_validate_source(src):
+    for rel in SELF_SOURCE_FILES:
+        if not os.path.isfile(os.path.join(src, rel)):
+            raise TemplateError("下载的源码缺少文件：%s" % rel)
+    try:
+        with open(os.path.join(src, "app/server/oxctl.py"), "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(20000)
+    except Exception as e:
+        raise TemplateError("读取下载的 oxctl.py 失败：%s" % e)
+    m = SELF_VERSION_RE.search(head)
+    if not m:
+        raise TemplateError("下载的 oxctl.py 中未找到 APP_VERSION")
+    return m.group(1).strip()
+
+
+_SELF_UPGRADE_RUNNER = r'''#!/bin/bash
+# oxctl 自更新执行脚本：由 oxctl 通过 systemd-run 以独立单元（oxctl-upgrade.service）启动，
+# 因此 deploy/install.sh 重启 oxctl.service 时不会把本脚本一起杀掉。
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+DATA=__DATA__
+SRC=__SRC__
+LOG="$DATA/upgrade.log"
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+echo "[$(ts)] ===== oxctl 覆盖更新开始：v__FROM__ -> v__TO__ (__COMMIT__) =====" >> "$LOG"
+sleep 1.5
+# 统一 LF（仓库若经 Windows 检出可能带 CRLF，bash 会报 pipefail\r: invalid option name）
+sed -i 's/\r$//' "$SRC/deploy/install.sh" "$SRC/deploy/oxctl.service" "$SRC/app/server/oxctl-cli" 2>/dev/null || true
+echo "[$(ts)] 执行 deploy/install.sh" >> "$LOG"
+bash "$SRC/deploy/install.sh" >> "$LOG" 2>&1
+rc=$?
+echo "[$(ts)] install.sh 退出码：$rc" >> "$LOG"
+python3 - "$DATA" "$rc" "$SRC" >> "$LOG" 2>&1 <<'PYEOF'
+import json, os, shutil, subprocess, sys, time
+data, rc, src = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+jp = os.path.join(data, "upgrade-state.json")
+try:
+    job = json.load(open(jp, "r", encoding="utf-8"))
+except Exception:
+    job = {}
+def run(cmd, timeout=20):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace").strip()
+    except Exception as e:
+        return 1, str(e)
+stopped = []
+checked = 0
+for it in job.get("hosted_before") or []:
+    if not it.get("running"):
+        continue
+    now_running = None
+    if it.get("unit"):
+        r, out = run(["systemctl", "is-active", it["unit"]])
+        now_running = (out == "active")
+        checked += 1
+    elif it.get("docker") and it.get("project"):
+        r, out = run([shutil.which("docker") or "docker", "ps", "-q",
+                      "--filter", "label=com.docker.compose.project=%s" % it["project"],
+                      "--filter", "status=running"])
+        if r == 0:
+            now_running = bool(out.strip())
+            checked += 1
+    if now_running is False:
+        stopped.append({"kind": it.get("kind"), "name": it.get("name"), "title": it.get("title"),
+                        "unit": it.get("unit", ""), "project": it.get("project", "")})
+job["state"] = "done" if rc == 0 else "failed"
+job["rc"] = rc
+job["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+job["stopped_after"] = stopped
+job["hosted_checked"] = True
+job["history_logged"] = False
+if rc != 0:
+    job["error"] = "install.sh 退出码 %d（详见 upgrade.log）" % rc
+tmp = jp + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(job, f, ensure_ascii=False, indent=2)
+os.replace(tmp, jp)
+shutil.rmtree(src, ignore_errors=True)
+print("[finish] state=%s rc=%s 核对托管服务=%d 未运行=%d" % (job["state"], rc, checked, len(stopped)))
+PYEOF
+exit $rc
+'''
+
+
+def _upgrade_runner_script(data_dir, src, from_ver, to_ver, commit_short):
+    return (_SELF_UPGRADE_RUNNER
+            .replace("__DATA__", shlex.quote(data_dir))
+            .replace("__SRC__", shlex.quote(src))
+            .replace("__FROM__", from_ver)
+            .replace("__TO__", to_ver)
+            .replace("__COMMIT__", commit_short or "latest"))
+
+
+def upgrade_self(ctx, body=None, actor="ui"):
+    """从 GitHub main 下载源码覆盖更新 oxctl：同步完成下载/校验/启动，实际安装由独立
+    systemd 单元执行（会重启 oxctl，当前请求返回后服务才停）。body.mirror 为可选加速前缀。"""
+    body = body if isinstance(body, dict) else {}
+    if not _is_root():
+        return 403, {"ok": False, "error": "升级需要 root 权限（oxctl.service 以 root 运行）"}
+    try:
+        mirror = _norm_self_mirror(body.get("mirror", ""))
+    except TemplateError as e:
+        return 400, {"ok": False, "error": str(e)}
+    with ctx.upg_lock:
+        rc, out, _err = run(["systemctl", "is-active", "oxctl-upgrade.service"], timeout=10)
+        if rc == 0 and out.strip() in ("active", "activating", "deactivating"):
+            return 409, {"ok": False, "error": "已有升级任务正在执行，请等待完成"}
+        prog = {"active": True, "phase": "download", "bytes": 0, "total": 0,
+                "updated_at": time.time(), "started_at": time.time(), "error": ""}
+        with ctx.lock:
+            ctx.upgrade_progress = prog
+
+        def _prog(phase=None, done=None, total=None, active=None, error=None):
+            with ctx.lock:
+                if phase is not None:
+                    prog["phase"] = phase
+                if done is not None:
+                    prog["bytes"] = done
+                if total is not None:
+                    prog["total"] = total
+                if active is not None:
+                    prog["active"] = active
+                if error is not None:
+                    prog["error"] = error
+                prog["updated_at"] = time.time()
+
+        tmp_base = os.path.join(ctx.data_dir, "tmp")
+        os.makedirs(tmp_base, exist_ok=True)
+        for nm in os.listdir(tmp_base):
+            if nm.startswith("oxctl-self-"):
+                shutil.rmtree(os.path.join(tmp_base, nm), ignore_errors=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        stage = os.path.join(tmp_base, "oxctl-self-" + stamp)
+        os.makedirs(stage, exist_ok=True)
+        tgz = os.path.join(stage, "src.tar.gz")
+        try:
+            _http_download(_self_url(SELF_TARBALL_URL, mirror), tgz, timeout=120,
+                           progress=lambda done, total: _prog(done=done, total=total))
+            _prog(phase="prepare")
+            src = _self_extract_tarball(tgz, os.path.join(stage, "src"))
+            remote_ver = _self_validate_source(src)
+        except TemplateError as e:
+            _prog(phase="failed", active=False, error=str(e))
+            shutil.rmtree(stage, ignore_errors=True)
+            return 502, {"ok": False, "error": str(e)}
+        remote_sha = _sha256_file(os.path.join(src, "app/server/oxctl.py"))
+        last = ctx.state.get("self_update") or {}
+        known = bool(remote_sha) and last.get("remote_sha256") == remote_sha
+        commit = last.get("commit", "") if known else ""
+        commit_title = last.get("commit_title", "") if known else ""
+        hosted = self_hosted_items(ctx)
+        job = {
+            "state": "running", "started_at": now_str(), "finished_at": "",
+            "actor": actor,
+            "from_version": APP_VERSION, "to_version": remote_ver,
+            "commit": commit, "commit_title": commit_title,
+            "rc": None, "error": "",
+            "mirror": mirror,
+            "hosted_before": hosted, "stopped_after": [], "hosted_checked": False,
+            "history_logged": True,
+        }
+        _write_json_atomic(_upgrade_job_path(ctx), job)
+        try:
+            open(os.path.join(ctx.data_dir, UPGRADE_LOG_FILE), "w", encoding="utf-8").close()
+        except Exception:
+            pass
+        with ctx.lock:
+            ctx.state["self_update"] = {
+                "checked_at": now_str(),
+                "remote_version": remote_ver,
+                "remote_sha256": remote_sha,
+                "commit": commit,
+                "commit_title": commit_title,
+                "commit_time": last.get("commit_time", "") if known else "",
+                "mirror": mirror,
+            }
+            ctx.save()
+        runner = os.path.join(stage, "run-upgrade.sh")
+        with open(runner, "w", encoding="utf-8", newline="\n") as f:
+            f.write(_upgrade_runner_script(ctx.data_dir, src, APP_VERSION, remote_ver, commit[:7]))
+        os.chmod(runner, 0o755)
+        _prog(phase="starting")
+        rc, out, err = run(["systemd-run", "--unit=oxctl-upgrade", "--collect", "--quiet",
+                            "--description=oxctl self upgrade",
+                            "--setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                            "/bin/bash", runner], timeout=15)
+        if rc != 0:
+            job.update({"state": "failed", "finished_at": now_str(), "rc": rc, "history_logged": True,
+                        "error": "启动升级任务失败：%s" % (err or out or "systemd-run failed")})
+            _write_json_atomic(_upgrade_job_path(ctx), job)
+            _prog(phase="failed", active=False, error=job["error"])
+            return 500, {"ok": False, "error": job["error"]}
+        _prog(phase="started", active=False)
+        running_hosted = [h for h in hosted if h.get("running")]
+        note = ""
+        if running_hosted:
+            note = ("升级只重启 oxctl 自身；%d 个运行中的 oxctl 托管/注入服务不会被停止，升级完成后会自动核对并在页面提示。"
+                    % len(running_hosted))
+        with ctx.lock:
+            ctx.add_history("self.upgrade.start", "v%s -> v%s，已开始覆盖更新" % (APP_VERSION, remote_ver), actor)
+            view = self_update_status(ctx)
+        return 200, {
+            "ok": True, "started": True, "from_version": APP_VERSION, "to_version": remote_ver,
+            "commit": commit, "commit_title": commit_title, "note": note,
+            "hosted": hosted, "update": view,
+        }
+
+
+def _reconcile_upgrade_history(ctx):
+    """升级任务结束后（由独立 systemd 单元写入 upgrade-state.json）补记一条操作历史，只记一次。"""
+    job = _read_upgrade_job(ctx)
+    if job.get("state") not in ("done", "failed") or job.get("history_logged"):
+        return
+    ok = job.get("state") == "done"
+    stopped = job.get("stopped_after") or []
+    detail = "v%s -> v%s（%s）" % (job.get("from_version") or "?", job.get("to_version") or "?", job.get("commit", "")[:7] or "main")
+    if ok:
+        detail += "；核对托管服务 %d 个，未运行 %d 个" % (
+            len([h for h in (job.get("hosted_before") or []) if h.get("running")]), len(stopped))
+        if stopped:
+            detail += "：" + "、".join((s.get("title") or s.get("name") or "?") for s in stopped)
+    else:
+        detail += "；" + (job.get("error") or "升级失败")
+    with ctx.lock:
+        job["history_logged"] = True
+        try:
+            _write_json_atomic(_upgrade_job_path(ctx), job)
+        except Exception:
+            pass
+        ctx.add_history("self.upgrade.done" if ok else "self.upgrade.failed", detail, job.get("actor") or "system")
+
+
 def build_state(ctx):
     return {
         "ok": True,
@@ -2555,6 +3079,7 @@ def build_state(ctx):
         "apps": list_apps(ctx),
         "templates": list_templates(ctx),
         "guard": guard_status(ctx),
+        "update": self_update_status(ctx),
         "history": ctx.state["history"][-20:][::-1],
     }
 
@@ -2585,9 +3110,13 @@ def help_payload(ctx):
             {"method": "POST", "path": "/api/templates/{id}/install", "desc": "按模板部署为 fnOS 原生应用，body: {\"inputs\":{\"port\":\"11211\"}}"},
             {"method": "POST", "path": "/api/templates/{id}/update", "desc": "按模板当前版本重新部署并重启（保留数据与输入参数）"},
             {"method": "DELETE", "path": "/api/templates/{id}", "desc": "卸载模板应用（移除应用、服务、数据目录与模板文件）"},
+            {"method": "GET", "path": "/api/update", "desc": "oxctl 自更新状态：当前/最新版本、升级任务结果、oxctl 托管/注入服务快照"},
+            {"method": "GET", "path": "/api/upgrade/progress", "desc": "自更新实时进度（阶段 phase、已下载 bytes/total、stalled_sec 停滞秒数），供关于页按钮内显示"},
+            {"method": "POST", "path": "/api/update/check", "desc": "检查 GitHub main 分支最新版本与提交（读取 raw 文件 + atom，不用 API 限流），body: {\"mirror\":\"https://gh-proxy.com/\"}（可选 GitHub 加速前缀：前缀 + 原始地址拼接，留空直连）"},
+            {"method": "POST", "path": "/api/upgrade", "desc": "从 GitHub main 下载源码覆盖更新 oxctl（保留数据目录；只重启 oxctl 自身，结束后自动核对托管服务），body: {\"mirror\":\"\"}"},
             {"method": "WS", "path": "/websocket?type=main", "desc": "原生 WebSocket 实时通知（同 fnOS 官方协议）：心跳 {\"req\":\"ping\"} -> {\"res\":\"pong\"}；变更推送 {\"notify\":[\"oxctl.state\"]}"},
         ],
-        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
+        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | upgrade-check [mirror] | upgrade [mirror] | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
         "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state",
     }
 
@@ -2922,6 +3451,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(200, {"ok": True, "templates": list_templates(ctx)})
                 if path == "/api/guard":
                     return self._json(200, {"ok": True, **guard_status(ctx)})
+                if path == "/api/update":
+                    with ctx.lock:
+                        return self._json(200, {"ok": True, **self_update_status(ctx)})
+                if path == "/api/upgrade/progress":
+                    with ctx.lock:
+                        return self._json(200, {"ok": True, "progress": _upgrade_progress_view(ctx)})
                 m = re.match(r"^/api/services/([^/]+)/logs$", path)
                 if m:
                     lines = (query.get("lines") or ["80"])[0]
@@ -2972,6 +3507,12 @@ class Handler(BaseHTTPRequestHandler):
                     with ctx.lock:
                         res = apply_guard(ctx, None, actor)
                     return self._json(200, {"ok": True, **res})
+                if path == "/api/update/check":
+                    code, res = check_self_update(ctx, body, actor)
+                    return self._json(code, res)
+                if path == "/api/upgrade":
+                    code, res = upgrade_self(ctx, body, actor)
+                    return self._json(code, res)
                 if path == "/api/templates/check":
                     code, res = check_template_updates(ctx, actor)
                     return self._json(code, res)
@@ -3069,6 +3610,10 @@ def _watch_units(ctx, stop_evt):
         if stop_evt.is_set():
             break
         try:
+            _reconcile_upgrade_history(ctx)
+        except Exception:
+            pass
+        try:
             with ctx.lock:
                 units = sorted(
                     {s["unit"] for s in ctx.state.get("services", [])}
@@ -3144,6 +3689,10 @@ def main():
 
     ctx = Ctx(args.data, args.appdest, args.www, args.socket, args.tcp, args.templates)
     write_firewall_plan(ctx)
+    try:
+        _reconcile_upgrade_history(ctx)
+    except Exception:
+        pass
 
     host, _, port = args.tcp.rpartition(":")
     tcpd = TCPHTTPServer((host or "0.0.0.0", int(port)), Handler)
