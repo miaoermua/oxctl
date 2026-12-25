@@ -82,6 +82,7 @@
 | POST | `/api/templates/check` | 是 | 检查模板上游最新版本 |
 | POST | `/api/templates/{id}/install` | 是 | 按模板部署为 fnOS 原生应用 |
 | POST | `/api/templates/{id}/update` | 是 | 按模板当前版本重新部署并重启 |
+| GET | `/api/templates/install/progress` | 是 | 模板部署/更新实时进度（`phase`：download/pull/unpack/config/icon/provision/register/start/done/failed、下载字节、停滞秒数），不持状态锁，安装期间可实时读取 |
 | DELETE | `/api/templates/{id}` | 是 | 卸载模板应用（含数据目录） |
 | GET | `/api/update` | 是 | oxctl 自更新状态（版本、升级任务、寄生服务快照） |
 | GET | `/api/upgrade/progress` | 是 | 自更新实时进度（下载字节 / 停滞秒数） |

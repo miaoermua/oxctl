@@ -8,9 +8,10 @@
   "order": 3,
   "homepage": "https://github.com/PBH-BTN/PeerBanHelper",
   "docs": "https://docs.pbh-btn.com/docs/setup/Docker",
-  "icon_url": "https://raw.githubusercontent.com/PBH-BTN/PeerBanHelper/master/src/main/resources/assets/icon.png",
+  "icon_url": "https://cdn.jsdelivr.net/gh/PBH-BTN/PeerBanHelper@master/src/main/resources/assets/icon.png",
   "icon_urls": [
-    "https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG"
+    "https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG",
+    "https://raw.githubusercontent.com/PBH-BTN/PeerBanHelper/master/src/main/resources/assets/icon.png"
   ],
   "version": "9.7.2",
   "port": 9898,

@@ -8,9 +8,10 @@
   "order": 1,
   "homepage": "https://github.com/EasyTier/EasyTier",
   "docs": "https://www.easytier.top/guide/network/web-console.html",
-  "icon_url": "https://raw.githubusercontent.com/EasyTier/EasyTier/main/easytier-gui/src-tauri/icons/icon.png",
+  "icon_url": "https://cdn.jsdelivr.net/gh/EasyTier/EasyTier@main/easytier-gui/src-tauri/icons/icon.png",
   "icon_urls": [
-    "https://github.com/EasyTier.png?size=256"
+    "https://github.com/EasyTier.png?size=256",
+    "https://raw.githubusercontent.com/EasyTier/EasyTier/main/easytier-gui/src-tauri/icons/icon.png"
   ],
   "version": "2.7.2",
   "upstream": {

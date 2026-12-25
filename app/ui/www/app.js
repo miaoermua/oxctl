@@ -832,6 +832,10 @@
         return ['写入配置…', '正在写入配置并登记到 fnOS 应用中心'];
       case 'icon':
         return ['获取图标…', '正在获取应用图标'];
+      case 'provision':
+        return ['写入应用资源…', '正在写入应用目录、配置与图标'];
+      case 'register':
+        return ['注册应用中心…', '正在登记到 fnOS 应用中心'];
       case 'start':
         return ['启动服务…', '正在创建桌面入口并启动服务'];
       case 'done':

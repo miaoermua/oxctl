@@ -8,9 +8,10 @@
   "order": 5,
   "homepage": "https://github.com/jeessy2/ddns-go",
   "docs": "https://github.com/jeessy2/ddns-go/wiki",
-  "icon_url": "https://raw.githubusercontent.com/jeessy2/ddns-go/master/favicon.ico",
+  "icon_url": "https://cdn.jsdelivr.net/gh/jeessy2/ddns-go@master/favicon.ico",
   "icon_urls": [
-    "https://github.com/jeessy2.png?size=256"
+    "https://github.com/jeessy2.png?size=256",
+    "https://raw.githubusercontent.com/jeessy2/ddns-go/master/favicon.ico"
   ],
   "version": "6.18.4",
   "port": 9876,
