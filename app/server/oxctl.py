@@ -2425,7 +2425,7 @@ def install_template(ctx, tid, inputs, actor="ui"):
                 warning = _prep_warning(prep) or app.get("warning") or ""
                 notice = ""
                 if app.get("docker") and (tpl.get("install") or {}).get("auto_start", True) is False:
-                    # 复杂 compose 模板（如 immich）声明 install.auto_start=false：只拉镜像 + 写 compose +
+                    # 需先改配置再启动的模板（如 immich、qbittorrent、transmission）声明 install.auto_start=false：只拉镜像 + 写 compose +
                     # 登记 dockermgr，不自动启动容器，等用户改好配置后再经 ctl 启动。
                     proj = (app.get("docker") or {}).get("project") or tpl["name"]
                     notice = ("已拉取镜像并登记到 fnOS Docker Compose（项目 %s），默认未启动容器。"

@@ -32,7 +32,7 @@
   2. 生成 `oxctl-ctl.sh`（`start` = `compose -p <project> -f <compose> up -d --remove-orphans`，`stop` = `compose ... stop`，`restart` = stop + up，`status` = 按 label `com.docker.compose.project=<project>` 判断是否有 running 容器）；`start.sh` 仅为兼容入口，等价于 `oxctl-ctl.sh start`；
   3. 写入 `/var/apps/<name>/cmd/main` 桥接到 `oxctl-ctl.sh`，fnOS 桌面 / 应用中心点击启动、停止即调用 `docker compose`；
   4. **登记到 fnOS Docker 的 Compose 列表**：读取 `/usr/trim/etc/dockermgr.conf`，在 `projects` 数组插入 `{"config_file","created","folder","name","source":1}`（保留未知字段与其他项目；按项目名/目录去重；名字冲突时自动改用 `<name>-oxctl` 等后缀并记入 `app.docker.project`），随后 `systemctl restart dockermgr.service` 让 dockermgr 重新加载（dockermgr 内存缓存 `projects`，不重启 UI 不刷新）。登记失败不阻塞部署，结果里带 `warning`，应用仍可由 oxctl 启停；`/usr/trim/etc/dockermgr.conf` 不存在（非 fnOS）时跳过。
-  5. **安装默认自动启动，复杂模板可关闭**：默认部署后会启动容器并同步 appcenter（失败只记 `warning` 不阻塞安装）；模板在 `install.auto_start: false`（当前为 `immich`）时只拉镜像、写 compose、登记 dockermgr 与 appcenter 登记（`appcenter.app.status='stopped'`），不自动 `compose up`，方便先改 `/opt/oxctl-apps/<name>/docker-compose.yml` 等文件再启动；安装接口返回一次性的 `notice` 字段，前端仅弹一次提醒（不写入应用 `warning`，之后刷新不重复提示）。启动/停止/重启统一经 `_docker_app_action`：fnOS 上有 `/usr/trim/bin/appcenter-cli` 时优先调用 `appcenter-cli start|stop <name>`（由 appcenter 执行 `cmd/main` → `oxctl-ctl.sh` 并同步 `appcenter.app.status` 与桌面入口 `trim_sac.entry.state`；`restart` 为 stop 后 start；`start` 遇到 appcenter 已是 `running` 时直接走 `oxctl-ctl.sh start` 拉起容器），没有该命令时回退 `oxctl-ctl.sh`。
+  5. **安装默认自动启动，复杂模板可关闭**：默认部署后会启动容器并同步 appcenter（失败只记 `warning` 不阻塞安装）；模板在 `install.auto_start: false`（当前为 `immich`、`qbittorrent`、`transmission`）时只拉镜像、写 compose、登记 dockermgr 与 appcenter 登记（`appcenter.app.status='stopped'`），不自动 `compose up`，方便先改 `/opt/oxctl-apps/<name>/docker-compose.yml` 等文件再启动；安装接口返回一次性的 `notice` 字段，前端仅弹一次提醒（不写入应用 `warning`，之后刷新不重复提示）。启动/停止/重启统一经 `_docker_app_action`：fnOS 上有 `/usr/trim/bin/appcenter-cli` 时优先调用 `appcenter-cli start|stop <name>`（由 appcenter 执行 `cmd/main` → `oxctl-ctl.sh` 并同步 `appcenter.app.status` 与桌面入口 `trim_sac.entry.state`；`restart` 为 stop 后 start；`start` 遇到 appcenter 已是 `running` 时直接走 `oxctl-ctl.sh start` 拉起容器），没有该命令时回退 `oxctl-ctl.sh`。
   6. 更新：重写 compose 并 `pull`；若更新前容器在运行，自动重启（有 `appcenter-cli` 时以 `stopped → start` 重放完整启动流程，否则 `oxctl-ctl.sh restart`）重建；卸载：`docker compose -p <project> -f <compose> down --remove-orphans`，从 `dockermgr.conf` 移除项目并重启 dockermgr，再删除应用与目录。
   7. **与 fnOS Docker 页面双向对齐**：oxctl 后台线程 `_watch_docker_apps` 每 5 秒检查已登记 docker 应用——容器在运行但 `appcenter-cli status` 不是 `running`（例如在 fnOS Docker → Compose 页面点过停止/启动，appcenter 把退出记为 `status='start'`、`is_non_manual_stop=true`，之后不会自动恢复，桌面图标一直不出现）时调用 `appcenter-cli start` 恢复 `running` 并同步桌面入口。`appcenter.app.status` 的 `running/stopped` 与 `trim_sac.entry.state` 一致时桌面图标才显示。
 
@@ -116,7 +116,7 @@
    - 环境：`PUID` / `PGID`（默认 `1000` / `1001`，即飞牛默认管理员 `admin`；`id admin` 可确认）、`TZ=Asia/Shanghai`。
 3. 初始登录：用户名 `admin`，临时密码打印在容器日志（`docker logs oxctl-qbittorrent`，每次重启容器未改密码会重新生成），首次登录后请在 WebUI 设置里修改。
 4. 打开 `http://<host_ip>:8080/` 或在「应用」页点图标（`/oxapp/qbittorrent/` 代理，页面资源为相对路径）；下载文件落在 `/vol1/@appdata/qbittorrent/downloads`。
-5. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`，默认自动启动）。
+5. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`）；不同之处是 `install.auto_start: false`：**安装后只拉镜像并登记、默认不自动启动容器**，先弹一次提醒，用户按需改 `/opt/oxctl-apps/qbittorrent/docker-compose.yml`（端口、PUID/PGID、卷等）后再在「应用」页或 fnOS Docker → Compose 手动启动。
 
 #### `transmission`
 
@@ -126,7 +126,7 @@
    - 卷：`/vol1/@appdata/transmission/config:/config`、`downloads:/downloads`、`downloads/complete:/downloads/complete`、`downloads/incomplete:/downloads/incomplete`（Transmission 默认下载目录是 `/downloads/complete`、未完成目录是 `/downloads/incomplete`，预挂载后 Docker 会创建目录并由 LinuxServer 启动脚本修正属主为 `PUID:PGID`）、`watch:/watch`。
    - 环境：`PUID` / `PGID`（默认 `1000` / `1001`）、`TZ=Asia/Shanghai`、`USER` / `PASS`（默认 `admin` / `oxctl`，写入 `settings.json` 的 RPC 认证；两者同时留空则关闭登录认证）。
 3. 打开 `http://<host_ip>:9091/`（会 301 到 `/transmission/web/`，HTTP Basic 认证使用部署时的 `USER`/`PASS`）；`/oxapp/transmission/` 同样可用（`oxctl` 代理会把 301 的 `Location` 补上 `/oxapp/transmission` 前缀）。
-4. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`，默认自动启动）。
+4. 启动/停止/更新/卸载与 `peerbanhelper` 相同（登记 fnOS Docker Compose + `oxctl-ctl.sh`）；不同之处是 `install.auto_start: false`：**安装后只拉镜像并登记、默认不自动启动容器**，先弹一次提醒，用户按需改 `/opt/oxctl-apps/transmission/docker-compose.yml`（端口、USER/PASS、PUID/PGID、卷等）后再在「应用」页或 fnOS Docker → Compose 手动启动。
 
 
 ## 模板 JSON 格式（`schema: 1`）
@@ -178,7 +178,7 @@
 | `open` | 面板「打开」按钮地址；不支持时留空 |
 | `icon_url` / `icon_small_url` | `icon_url` 为 256px 图标（写入 `ICON_256.PNG`/`icon_256.png`）；`icon_small_url` 可选，为 64px 图标（写入 `ICON.PNG`/`icon_64.png`，缺省或失败时复用 256px）。部署时下载到 `app_dir/icon.png`、`icon_64.png`；都失败则回退 oxctl 默认图标 |
 | `install.type` | `binary`（下载二进制/压缩包 + 可选写文件 + systemd）或 `docker`（compose 文件 + `docker compose pull` + 登记 fnOS Docker Compose + `oxctl-ctl.sh` 生命周期） |
-| `install.auto_start` | 仅 `docker` 类型。默认 `true`：安装后自动启动容器；设为 `false` 时只拉镜像/写 compose/登记，不启动容器，返回一次性 `notice` 提醒用户配置后手动启动（当前 `immich` 使用） |
+| `install.auto_start` | 仅 `docker` 类型。默认 `true`：安装后自动启动容器；设为 `false` 时只拉镜像/写 compose/登记，不启动容器，返回一次性 `notice` 提醒用户配置后手动启动（当前 `immich`、`qbittorrent`、`transmission` 使用） |
 | `install.target` | 反代上游；填入 `/oxapp/<name>/` 路由的目标地址，支持带路径（Tailscale 用根地址；cloudflared 用 `/ready`，根请求直达该路径） |
 | `install.exec` | `binary` 类型：systemd `ExecStart`（绝对路径，可带参数）；`docker` 类型不使用 `exec`，由 `oxctl-ctl.sh` + appcenter `cmd/main` 管理 |
 | `install.workdir` / `install.restart` | 透传给 `create_app`（默认 `{{app_dir}}` / `on-failure`） |
@@ -209,7 +209,7 @@
 | --- | --- | --- |
 | GET | `/api/templates` | 模板列表：元信息、`inputs`（默认值已渲染）、`installed`、`installed_version`、`latest`、`latest_error`、`update_available`、`best_version`、`open_url`、`inputs_value`、`compose_project`、`dockermgr_registered` |
 | POST | `/api/templates/check` | 请求上游最新版本并缓存到 `state.json` 的 `template_latest`，返回更新后的模板列表；单个上游失败会写入该项 `latest_error`，不影响其他模板 |
-| POST | `/api/templates/{id}/install` | body `{"inputs":{"port":"11211"}}`；已安装返回 409；校验/参数错误 400；下载、校验、解压或镜像拉取失败 500。Docker 类型默认拉镜像 + 登记后自动启动，`install.auto_start: false`（如 immich）只拉到登记、不启动并在成功时返回一次性 `notice`；失败时回滚已登记的 Compose 项目；登记 fnOS Docker 失败只带 `warning` 不失败 |
+| POST | `/api/templates/{id}/install` | body `{"inputs":{"port":"11211"}}`；已安装返回 409；校验/参数错误 400；下载、校验、解压或镜像拉取失败 500。Docker 类型默认拉镜像 + 登记后自动启动，`install.auto_start: false`（如 immich、qbittorrent、transmission）只拉到登记、不启动并在成功时返回一次性 `notice`；失败时回滚已登记的 Compose 项目；登记 fnOS Docker 失败只带 `warning` 不失败 |
 | POST | `/api/templates/{id}/update` | 使用模板当前版本与已保存的 `inputs_value` 重新部署并 `systemctl restart`（docker 应用若原本在运行则 `oxctl-ctl.sh restart` 重建容器）；返回 `from`/`to` 与可能的 `warning` |
 | DELETE | `/api/templates/{id}` | 卸载：`delete_app` 移除应用、unit、appcenter 记录与数据目录，docker 应用先 `compose -p <project> down --remove-orphans` 并从 `dockermgr.conf` 注销项目，再清理 `/opt/oxctl-apps/<name>` |
 
@@ -281,4 +281,4 @@ oxctl-cli tpl-rm peerbanhelper              # 卸载
 1. 在 `app/templates/` 新建 `<id>.json`，确保 `name` 未与其他模板或已注入应用冲突。
 2. 跑 `python scripts/update_templates.py --validate`。Docker 模板的 compose 可先渲染后用 `docker compose -f <file> config --quiet` 校验。
 3. 真机安装：面板「应用」页点击「部署」或 `oxctl-cli tpl-install <id> key=value`。
-4. binary 模板验证 `systemctl status oxapp-<name>.service`、`/oxapp/<name>/` 与桌面图标；docker 模板验证 `fnOS Docker → Compose` 出现项目、可启动/停止，以及 oxctl「应用」页的启动/停止/重启；声明 `install.auto_start: false` 的模板（如 immich）还要验证安装后容器未启动、接口返回 `notice` 且前端只弹一次提醒，手动启动后容器与桌面入口变为 running；再测试「重新部署」与「卸载」（确认 `dockermgr.conf` 项目已清理、容器已移除）。
+4. binary 模板验证 `systemctl status oxapp-<name>.service`、`/oxapp/<name>/` 与桌面图标；docker 模板验证 `fnOS Docker → Compose` 出现项目、可启动/停止，以及 oxctl「应用」页的启动/停止/重启；声明 `install.auto_start: false` 的模板（如 immich、qbittorrent、transmission）还要验证安装后容器未启动、接口返回 `notice` 且前端只弹一次提醒，手动启动后容器与桌面入口变为 running；再测试「重新部署」与「卸载」（确认 `dockermgr.conf` 项目已清理、容器已移除）。

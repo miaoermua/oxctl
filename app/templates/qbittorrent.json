@@ -55,6 +55,7 @@
   "open": "http://{{host_ip}}:{{port}}/",
   "install": {
     "type": "docker",
+    "auto_start": false,
     "image": "{{image}}",
     "compose": "name: \"{{name}}\"\nservices:\n  qbittorrent:\n    image: \"{{image}}\"\n    container_name: \"oxctl-qbittorrent\"\n    restart: \"unless-stopped\"\n    stop_grace_period: 30s\n    ports:\n      - \"{{port}}:{{port}}\"\n      - \"{{bt_port}}:{{bt_port}}\"\n      - \"{{bt_port}}:{{bt_port}}/udp\"\n    volumes:\n      - \"{{data_dir}}/config:/config\"\n      - \"{{data_dir}}/downloads:/downloads\"\n    environment:\n      - \"PUID={{puid}}\"\n      - \"PGID={{pgid}}\"\n      - \"TZ=Asia/Shanghai\"\n      - \"WEBUI_PORT={{port}}\"\n      - \"TORRENTING_PORT={{bt_port}}\"\n",
     "compose_file": "docker-compose.yml",

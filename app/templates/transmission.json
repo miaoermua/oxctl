@@ -69,6 +69,7 @@
   "open": "http://{{host_ip}}:{{port}}/",
   "install": {
     "type": "docker",
+    "auto_start": false,
     "image": "{{image}}",
     "compose": "name: \"{{name}}\"\nservices:\n  transmission:\n    image: \"{{image}}\"\n    container_name: \"oxctl-transmission\"\n    restart: \"unless-stopped\"\n    stop_grace_period: 30s\n    ports:\n      - \"{{port}}:9091\"\n      - \"{{peer_port}}:{{peer_port}}\"\n      - \"{{peer_port}}:{{peer_port}}/udp\"\n    volumes:\n      - \"{{data_dir}}/config:/config\"\n      - \"{{data_dir}}/downloads:/downloads\"\n      - \"{{data_dir}}/downloads/complete:/downloads/complete\"\n      - \"{{data_dir}}/downloads/incomplete:/downloads/incomplete\"\n      - \"{{data_dir}}/watch:/watch\"\n    environment:\n      - \"PUID={{puid}}\"\n      - \"PGID={{pgid}}\"\n      - \"TZ=Asia/Shanghai\"\n      - \"USER={{user}}\"\n      - \"PASS={{pass}}\"\n      - \"PEERPORT={{peer_port}}\"\n",
     "compose_file": "docker-compose.yml",
