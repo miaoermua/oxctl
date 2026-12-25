@@ -3,12 +3,15 @@
   "id": "immich",
   "name": "immich",
   "title": "Immich",
-  "desc": "高性能自托管照片与视频管理（官方 Docker Compose：immich-server + immich-machine-learning + PostgreSQL(VectorChord) + Valkey），Web 面板默认 2283 端口；媒体、数据库与模型缓存均保存在 /vol1/@appdata/immich。",
+  "desc": "高性能的自托管照片和视频管理解决方案。",
   "category": "媒体",
   "order": 7,
   "homepage": "https://github.com/immich-app/immich",
   "docs": "https://docs.immich.app/install/docker-compose",
-  "icon_url": "https://github.com/immich-app.png?size=256",
+  "icon_url": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/immich.png",
+  "icon_urls": [
+    "https://github.com/immich-app.png?size=256"
+  ],
   "version": "4.0.1",
   "port": 2283,
   "upstream": {

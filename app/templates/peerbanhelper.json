@@ -3,13 +3,15 @@
   "id": "peerbanhelper",
   "name": "peerbanhelper",
   "title": "PeerBanHelper",
-  "desc": "BT 反吸血工具（Docker 部署）：识别并封禁异常 Peer，Web 面板默认监听 9898 端口；数据保存在 /vol1/@appdata/peerbanhelper。",
+  "desc": "自动封禁不受欢迎、吸血和异常的 BT 客户端，并支持自定义规则与云端规则。",
   "category": "下载",
   "order": 3,
   "homepage": "https://github.com/PBH-BTN/PeerBanHelper",
   "docs": "https://docs.pbh-btn.com/docs/setup/Docker",
-  "icon_url": "https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG",
-  "icon_small_url": "https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON.PNG",
+  "icon_url": "https://raw.githubusercontent.com/PBH-BTN/PeerBanHelper/master/src/main/resources/assets/icon.png",
+  "icon_urls": [
+    "https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG"
+  ],
   "version": "9.7.2",
   "port": 9898,
   "upstream": {

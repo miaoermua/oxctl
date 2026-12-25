@@ -266,6 +266,58 @@
     }).join('');
   }
 
+
+  // ---------- 应用卡片（应用模板 / 应用管理共用组件） ----------
+  var APP_METHOD_LABELS = { docker: 'Compose', binary: 'Binary', deb: 'deb', rpm: 'rpm' };
+  function methodLabel(k) {
+    if (!k) return '';
+    return APP_METHOD_LABELS[k] || String(k);
+  }
+  function appIconUrl(kind, key, ver) {
+    var u = base + 'api/icon/' + kind + '/' + encodeURIComponent(key);
+    if (ver) u += '?v=' + encodeURIComponent(ver);
+    return u;
+  }
+  function acMenu(items) {
+    if (!items || !items.length) return '';
+    return '<div class="ac-menu">' +
+      '<button class="btn sm icon ac-menu-btn" type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">' +
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>' +
+      '</button>' +
+      '<div class="ac-menu-pop" role="menu">' + items.join('') + '</div>' +
+      '</div>';
+  }
+  function acItem(label, attrs, danger) {
+    return '<button type="button" class="mi' + (danger ? ' danger' : '') + '" role="menuitem" ' + attrs + '>' + esc(label) + '</button>';
+  }
+  function acLink(label, href) {
+    return '<a class="mi" role="menuitem" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + '</a>';
+  }
+  // 卡片结构（应用模板 / 应用管理共用）：
+  // 第一行 名称 + 版本 + 安装方式 + 状态标签；第二行描述；第三行详情折叠；右侧主操作 + 下拉菜单。
+  // icon 作为倾斜低透明度水印放在内容层下方（内容层 z-10，水印层 z-0，容器 relative overflow-hidden）。
+  function acard(o) {
+    var icon = o.icon || '';
+    var html = '<article class="acard' + (icon ? '' : ' noicon') + '">';
+    if (icon) html += '<div class="ac-wm" aria-hidden="true"><span class="ac-wm-i" style="--wm:url(\'' + esc(icon) + '\')"></span></div>';
+    html += '<div class="ac-in"><div class="ac-main">';
+    html += '<div class="ac-head">';
+    if (icon) {
+      html += '<span class="ac-logo"><img src="' + esc(icon) + '" alt="" loading="lazy" onerror="this.closest(\'.acard\').classList.add(\'noicon\');this.parentNode.style.display=\'none\'"></span>';
+    }
+    html += '<span class="ac-name">' + esc(o.title) + '</span>';
+    if (o.version) html += '<span class="ac-ver">v' + esc(o.version) + '</span>';
+    if (o.method) html += '<span class="ac-method">' + esc(o.method) + '</span>';
+    if (o.tags) html += o.tags;
+    html += '</div>';
+    if (o.desc) html += '<div class="ac-desc">' + esc(o.desc) + '</div>';
+    if (o.details && o.details.length) {
+      html += '<details class="more ac-more"><summary>详情</summary><div class="meta">' + o.details.join('') + '</div></details>';
+    }
+    html += '</div><div class="ac-ops">' + (o.actions || '') + '</div></div></article>';
+    return html;
+  }
+
   function renderApps() {
     var s = S.state, el = $('app-list');
     var apps = s.apps || [];
@@ -278,58 +330,52 @@
       var st = a.status || {}, kind = stKind(st), running = kind === 'running';
       var life = !!(a.unit || a.docker);
       var unitEnabled = st.enabled === 'enabled';
-      var ops = [];
-      ops.push('<a class="btn sm" href="/oxapp/' + encodeURIComponent(a.name) + '/" target="_blank" rel="noopener">打开</a>');
+      var method = a.template_kind ? methodLabel(a.template_kind)
+        : (a.docker ? 'Compose' : (a.unit ? 'systemd' : (a.static ? 'Static' : 'Proxy')));
+      var icon = a.has_icon ? appIconUrl('app', a.name, (a.version || '') + '-' + (a.updated_at || '')) : '';
+      var tags = '';
+      if (!life) tags += '<span class="tag success">已发布</span>';
+      else if (kind === 'running') tags += '<span class="tag success">运行中</span>';
+      else if (kind === 'failed') tags += '<span class="tag danger">failed</span>';
+      else if (kind === 'missing') tags += '<span class="tag danger">目录缺失</span>';
+      else tags += '<span class="tag">' + (a.docker ? '已停止' : esc(stLabel(st))) + '</span>';
+
+      var openHref = '/oxapp/' + encodeURIComponent(a.name) + '/';
+      var actions = '', menu = [];
       if (life) {
-        if (running) {
-          ops.push('<button class="btn sm" data-app-op="restart" data-key="' + esc(a.name) + '">重启</button>');
-          ops.push('<button class="btn sm" data-app-op="stop" data-key="' + esc(a.name) + '">停止</button>');
-        } else {
-          ops.push('<button class="btn sm primary" data-app-op="start" data-key="' + esc(a.name) + '">启动</button>');
+        actions += running
+          ? '<button class="btn sm primary" data-app-op="stop" data-key="' + esc(a.name) + '">停止</button>'
+          : '<button class="btn sm primary" data-app-op="start" data-key="' + esc(a.name) + '">启动</button>';
+        menu.push(acLink('打开', openHref));
+        if (running) menu.push(acItem('重启', 'data-app-op="restart" data-key="' + esc(a.name) + '"'));
+        if (a.unit) {
+          if (unitEnabled) menu.push(acItem('取消自启', 'data-app-op="disable" data-key="' + esc(a.name) + '"'));
+          else menu.push(acItem('启用自启', 'data-app-op="enable" data-key="' + esc(a.name) + '"'));
+          menu.push(acItem('日志', 'data-app-logs="' + esc(a.name) + '" data-unit="' + esc(a.unit) + '"'));
         }
+        menu.push(acItem('移除', 'data-app-del="' + esc(a.name) + '"', true));
+        actions += acMenu(menu);
+      } else {
+        actions += '<a class="btn sm primary" href="' + openHref + '" target="_blank" rel="noopener">打开</a>';
+        menu.push(acItem('移除', 'data-app-del="' + esc(a.name) + '"', true));
+        actions += acMenu(menu);
       }
-      if (a.unit) {
-        if (unitEnabled) ops.push('<button class="btn sm ghost" data-app-op="disable" data-key="' + esc(a.name) + '">取消自启</button>');
-        else ops.push('<button class="btn sm ghost" data-app-op="enable" data-key="' + esc(a.name) + '">启用自启</button>');
-        ops.push('<button class="btn sm ghost" data-app-logs="' + esc(a.name) + '" data-unit="' + esc(a.unit) + '">日志</button>');
-      }
-      ops.push('<button class="btn sm danger" data-app-del="' + esc(a.name) + '">移除</button>');
-      var dotCls = !life ? 'on' : kind === 'running' ? 'on' : kind === 'failed' ? 'failed' : kind === 'pending' ? 'pending' : 'off';
-      var stTag = !life ? '<span class="tag success">已发布</span>'
-        : kind === 'running' ? '<span class="tag success">运行中</span>'
-        : kind === 'failed' ? '<span class="tag danger">failed</span>'
-        : kind === 'missing' ? '<span class="tag danger">目录缺失</span>'
-        : '<span class="tag">' + (a.docker ? '已停止' : esc(stLabel(st))) + '</span>';
-      var extra = [];
-      if (st.pid) extra.push('<span>PID <b>' + esc(st.pid) + '</b></span>');
-      if (a.docker) extra.push('<span>Compose 文件 <b class="mono">' + esc((a.docker.folder || '') + '/' + (a.docker.config_file || 'docker-compose.yml')) + '</b></span>');
-      var more = (extra.length || a.exec)
-        ? '<details class="more"><summary>更多</summary>' +
-            (extra.length ? '<div class="meta">' + extra.join('') + '</div>' : '') +
-            (a.exec ? '<div class="exec">$ ' + esc(a.exec) + '</div>' : '') +
-          '</details>'
-        : '';
-      return '' +
-        '<div class="svc">' +
-          '<span class="sdot ' + dotCls + '"></span>' +
-          '<div class="main">' +
-            '<div class="head">' +
-              '<span class="title">' + esc(a.title) + '</span>' +
-              stTag +
-              (a.unit ? '<span class="tag primary">' + esc(a.unit) + '</span>'
-                : a.docker ? '<span class="tag primary">Docker Compose</span>' : '<span class="tag">无单元</span>') +
-            '</div>' +
-            (a.desc ? '<div class="desc">' + esc(a.desc) + '</div>' : '') +
-            '<div class="meta">' +
-              '<span>路由 <b class="mono">' + esc(a.route) + '</b></span>' +
-              (a.static ? '<span>静态目录 <b class="mono">' + esc(a.static) + '</b></span>' : '') +
-              (a.target ? '<span>上游 <b class="mono">' + esc(a.target) + '</b></span>' : '') +
-              (a.unit ? '<span>自启 <b>' + (unitEnabled ? '已启用' : '未启用') + '</b></span>' : '') +
-            '</div>' +
-            more +
-          '</div>' +
-          '<div class="ops">' + ops.join('') + '</div>' +
-        '</div>';
+
+      var more = [];
+      more.push('<span>路由 <b class="mono">' + esc(a.route) + '</b></span>');
+      if (a.static) more.push('<span>静态目录 <b class="mono">' + esc(a.static) + '</b></span>');
+      if (a.target) more.push('<span>上游 <b class="mono">' + esc(a.target) + '</b></span>');
+      if (a.unit) more.push('<span>单元 <b>' + esc(a.unit) + '</b></span>');
+      if (a.unit) more.push('<span>自启 <b>' + (unitEnabled ? '已启用' : '未启用') + '</b></span>');
+      if (a.template) more.push('<span>模板 <b>' + esc(a.template) + '</b></span>');
+      if (st.pid) more.push('<span>PID <b>' + esc(st.pid) + '</b></span>');
+      if (a.docker) more.push('<span>Compose 文件 <b class="mono">' + esc((a.docker.folder || '') + '/' + (a.docker.config_file || 'docker-compose.yml')) + '</b></span>');
+      if (a.exec) more.push('<div class="exec">$ ' + esc(a.exec) + '</div>');
+
+      return acard({
+        icon: icon, title: a.title, version: a.version || '', method: method,
+        tags: tags, desc: a.desc || '', details: more, actions: actions
+      });
     }).join('');
   }
 
@@ -414,6 +460,7 @@
     var el = $('tpl-list');
     if (!el) return;
     var list = (S.state && S.state.templates) || [];
+    var apps = (S.state && S.state.apps) || [];
     if (!list.length) {
       el.innerHTML = emptyIll('nodata', '没有可用模板。');
       $('tpl-checked-at').textContent = '尚未检查';
@@ -422,40 +469,49 @@
     var checkedAt = '';
     el.innerHTML = list.map(function (t) {
       if (t.checked_at && (!checkedAt || t.checked_at > checkedAt)) checkedAt = t.checked_at;
+      var app = null;
+      for (var i = 0; i < apps.length; i++) if (apps[i].name === t.app_name) { app = apps[i]; break; }
+      var running = app ? appIsRunning(app) : false;
+
       var tags = '';
       if (t.installed) {
-        tags += '<span class="tag success">已部署 v' + esc(t.installed_version) + '</span>';
+        if (app) tags += running ? '<span class="tag success">运行中</span>' : '<span class="tag">已停止</span>';
+        else tags += '<span class="tag success">已部署</span>';
         if (t.update_available) tags += '<span class="tag warning">可更新 v' + esc(t.best_version) + '</span>';
       } else {
         tags += '<span class="tag">未部署</span>';
       }
-      if (t.latest) tags += '<span class="tag">上游 v' + esc(t.latest) + '</span>';
+      if (t.latest && t.latest !== t.version) tags += '<span class="tag">上游 v' + esc(t.latest) + '</span>';
       else if (t.latest_error) tags += '<span class="tag warning" title="' + esc(t.latest_error) + '">检查失败</span>';
 
-      var ops = [];
+      var actions = '', menu = [];
       if (!t.installed) {
-        ops.push('<button class="btn sm primary" data-tpl-install="' + esc(t.id) + '">部署</button>');
+        actions = '<button class="btn sm primary" data-tpl-install="' + esc(t.id) + '">部署</button>';
       } else {
-        if (t.open_url) ops.push('<a class="btn sm primary" href="' + esc(t.open_url) + '" target="_blank" rel="noopener">打开</a>');
-        if (t.update_available) {
-          ops.push('<button class="btn sm' + (t.open_url ? '' : ' primary') + '" data-tpl-update="' + esc(t.id) + '">更新到 v' + esc(t.best_version) + '</button>');
-        } else {
-          ops.push('<button class="btn sm ghost" data-tpl-update="' + esc(t.id) + '">重新部署</button>');
+        if (app && (app.unit || app.docker)) {
+          actions += running
+            ? '<button class="btn sm primary" data-app-op="stop" data-key="' + esc(app.name) + '">停止</button>'
+            : '<button class="btn sm primary" data-app-op="start" data-key="' + esc(app.name) + '">启动</button>';
+        } else if (t.open_url) {
+          actions += '<a class="btn sm primary" href="' + esc(t.open_url) + '" target="_blank" rel="noopener">打开</a>';
         }
-        ops.push('<button class="btn sm danger" data-tpl-rm="' + esc(t.id) + '">卸载</button>');
+        if (t.open_url && app && (app.unit || app.docker)) menu.push(acLink('打开', t.open_url));
+        if (t.update_available) menu.push(acItem('更新到 v' + t.best_version, 'data-tpl-update="' + esc(t.id) + '"'));
+        else menu.push(acItem('重新部署', 'data-tpl-update="' + esc(t.id) + '"'));
+        menu.push(acItem('移除', 'data-tpl-rm="' + esc(t.id) + '"', true));
+        actions += acMenu(menu);
       }
 
-      var meta = [];
+      var more = [];
+      if (t.category) more.push('<span>分类 <b>' + esc(t.category) + '</b></span>');
+      if (t.port) more.push('<span>端口 <b>' + esc(t.port) + '</b></span>');
+      more.push('<span>方式 <b>' + esc(methodLabel(t.kind) || '—') + '</b></span>');
+      if (t.installed && t.app_name) more.push('<span>应用 <b>' + esc(t.app_name) + '</b></span>');
       if (t.installed && t.inputs_value) {
         Object.keys(t.inputs_value).forEach(function (k) {
-          meta.push('<span>' + esc(k) + ' <b>' + esc(t.inputs_value[k]) + '</b></span>');
+          more.push('<span>' + esc(k) + ' <b>' + esc(t.inputs_value[k]) + '</b></span>');
         });
       }
-      var more = [];
-      more.push('<span>模板 <b>v' + esc(t.version) + '</b></span>');
-      if (t.category) more.push('<span>分类 <b>' + esc(t.category) + '</b></span>');
-      more.push('<span>方式 <b>' + (t.kind === 'docker' ? 'docker compose' : '二进制 + systemd') + '</b></span>');
-      if (t.installed && t.app_name) more.push('<span>应用 <b>' + esc(t.app_name) + '</b></span>');
       if (t.installed && t.kind === 'docker' && t.compose_project) {
         more.push('<span>Compose 项目 <b>' + esc(t.compose_project) + '</b>' + (t.dockermgr_registered ? '（已登记 fnOS Docker）' : '（未登记 fnOS Docker）') + '</span>');
       }
@@ -463,21 +519,12 @@
       if (t.latest_error) more.push('<span title="' + esc(t.latest_error) + '">上游检查失败</span>');
       if (t.homepage) more.push('<a href="' + esc(t.homepage) + '" target="_blank" rel="noopener">项目主页</a>');
 
-      var dotCls = !t.installed ? 'off' : t.update_available ? 'pending' : 'on';
-      return '' +
-        '<div class="svc">' +
-          '<span class="sdot ' + dotCls + '"></span>' +
-          '<div class="main">' +
-            '<div class="head">' +
-              '<span class="title">' + esc(t.title) + '</span>' +
-              tags +
-            '</div>' +
-            (t.desc ? '<div class="desc">' + esc(t.desc) + '</div>' : '') +
-            (meta.length ? '<div class="meta">' + meta.join('') + '</div>' : '') +
-            '<details class="more"><summary>详情</summary><div class="meta">' + more.join('') + '</div></details>' +
-          '</div>' +
-          '<div class="ops">' + ops.join('') + '</div>' +
-        '</div>';
+      var ver = t.installed && t.installed_version ? t.installed_version : t.version;
+      var icon = t.has_icon ? appIconUrl('tpl', t.id, ver) : '';
+      return acard({
+        icon: icon, title: t.title, version: ver, method: methodLabel(t.kind),
+        tags: tags, desc: t.desc || '', details: more, actions: actions
+      });
     }).join('');
     $('tpl-checked-at').textContent = checkedAt ? ('检查于 ' + checkedAt) : '尚未检查';
   }
@@ -803,7 +850,43 @@
     await load(true);
   }
   // ---------- 事件 ----------
+  function closeAcMenus(except) {
+    document.querySelectorAll('.ac-menu.open').forEach(function (m) {
+      if (m === except) return;
+      m.classList.remove('open');
+      var b = m.querySelector('[data-menu-toggle]');
+      if (b) b.setAttribute('aria-expanded', 'false');
+    });
+  }
+  function toggleAcMenu(btn) {
+    var wrap = btn.closest('.ac-menu');
+    if (!wrap) return;
+    var wasOpen = wrap.classList.contains('open');
+    closeAcMenus();
+    if (wasOpen) return;
+    wrap.classList.add('open');
+    btn.setAttribute('aria-expanded', 'true');
+    var pop = wrap.querySelector('.ac-menu-pop');
+    if (!pop) return;
+    pop.style.visibility = 'hidden';
+    pop.style.display = 'block';
+    var r = btn.getBoundingClientRect();
+    var w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = Math.min(Math.max(8, r.right - w), Math.max(8, window.innerWidth - w - 8)) + 'px';
+    var top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - 6 - h);
+    pop.style.top = top + 'px';
+    pop.style.display = '';
+    pop.style.visibility = '';
+  }
+  window.addEventListener('resize', function () { closeAcMenus(); });
+  window.addEventListener('scroll', function () { closeAcMenus(); }, true);
+
   document.addEventListener('click', function (ev) {
+    var mb = ev.target.closest('[data-menu-toggle]');
+    if (mb) { toggleAcMenu(mb); return; }
+    if (ev.target.closest('.ac-menu-pop .mi')) closeAcMenus();
+    else if (!ev.target.closest('.ac-menu-pop')) closeAcMenus();
     var t = ev.target.closest('[data-tab],[data-svc-op],[data-svc-logs],[data-svc-del],[data-svc-unadopt],[data-app-op],[data-app-logs],[data-app-del],[data-tpl-install],[data-tpl-update],[data-tpl-rm]');
     if (!t) return;
     if (t.dataset.tab) {
@@ -1041,6 +1124,7 @@
   $('tpl-modal').addEventListener('click', function (e) { if (e.target === $('tpl-modal')) closeTplModal(); });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
+    if (document.querySelector('.ac-menu.open')) { closeAcMenus(); return; }
     if ($('tpl-modal').classList.contains('show')) { closeTplModal(); return; }
     closeDisclaimer();
   });

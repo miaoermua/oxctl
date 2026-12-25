@@ -3,12 +3,15 @@
   "id": "tailscale",
   "name": "tailscale",
   "title": "Tailscale",
-  "desc": "基于 WireGuard 的零配置异地组网工具（tailscaled + tailscale web 管理界面），通过 fnOS 桌面 /oxapp/tailscale/ 打开管理页面完成登录。",
+  "desc": "最简单、最安全地使用 WireGuard 与 2FA 的方式。",
   "category": "网络",
   "order": 2,
   "homepage": "https://tailscale.com/",
   "docs": "https://tailscale.com/kb/",
-  "icon_url": "https://github.com/tailscale.png?size=256",
+  "icon_url": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/tailscale.png",
+  "icon_urls": [
+    "https://github.com/tailscale.png?size=256"
+  ],
   "version": "1.106.6",
   "upstream": {
     "type": "json",

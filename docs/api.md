@@ -77,6 +77,7 @@
 | POST | `/api/apps` | 是 | 注入/更新三方应用 |
 | POST | `/api/apps/{name}/action` | 是 | 应用关联单元的启停操作 |
 | DELETE | `/api/apps/{name}` | 是 | 移除注入应用 |
+| GET | `/api/icon/{tpl\|app}/{id}` | 是 | 应用图标：联网拉取官方图标并缓存到数据目录 `icons/`；更新/移除时清空缓存，拉取失败返回 404（前端不显示） |
 | GET | `/api/templates` | 是 | 应用模板列表（安装状态、可更新版本） |
 | POST | `/api/templates/check` | 是 | 检查模板上游最新版本 |
 | POST | `/api/templates/{id}/install` | 是 | 按模板部署为 fnOS 原生应用 |

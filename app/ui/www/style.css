@@ -273,6 +273,59 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .svc .ops{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:300px;flex:0 0 auto}
 @media(max-width:900px){.svc{flex-direction:column}.svc .ops{justify-content:flex-start;max-width:none}}
 
+/* ---------- 应用卡片（应用模板 / 应用管理共用） ---------- */
+.acard{
+  position:relative;overflow:hidden;margin-bottom:12px;
+  background:var(--bg1);border:1px solid var(--card-border);border-radius:var(--radius);
+  transition:border-color var(--tx-hover),box-shadow var(--tx-hover);
+}
+.acard:hover{border-color:var(--border);box-shadow:var(--shadow-1)}
+/* 图标水印：绝对定位装饰层（z-0），内容层 z-10；只对装饰自身设透明度，不影响前景对比度 */
+.acard>.ac-wm{position:absolute;inset:0;z-index:0;pointer-events:none;user-select:none;overflow:hidden;color:var(--brand)}
+.ac-wm-i{
+  position:absolute;right:-3%;top:-16%;height:150%;aspect-ratio:1/1;
+  background-color:currentColor;opacity:.07;transform:rotate(-16deg);
+  -webkit-mask-image:var(--wm);mask-image:var(--wm);
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+  -webkit-mask-position:center;mask-position:center;
+  -webkit-mask-size:contain;mask-size:contain;
+}
+html[data-theme=dark] .ac-wm-i{opacity:.10;mix-blend-mode:soft-light}
+.acard.noicon>.ac-wm{display:none}
+.acard>.ac-in{position:relative;z-index:10;display:flex;gap:16px;align-items:flex-start;padding:16px 20px}
+.ac-main{flex:1;min-width:0}
+.ac-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ac-logo{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;border-radius:7px;overflow:hidden;background:var(--fill0);border:1px solid var(--card-border)}
+.ac-logo img{display:block;width:100%;height:100%;object-fit:contain}
+.ac-name{font-size:14px;font-weight:600;line-height:20px}
+.ac-ver{font-family:var(--mono);font-size:12px;line-height:16px;color:var(--text2)}
+.ac-method{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;border:1px solid var(--card-border);background:var(--fill0);color:var(--text1);font-family:var(--mono);font-size:12px;line-height:16px;white-space:nowrap}
+.ac-desc{color:var(--text2);font-size:14px;line-height:20px;margin-top:4px;word-break:break-word}
+.ac-more{margin-top:8px}
+.ac-more .meta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-top:4px}
+.ac-more .exec{flex:1 1 100%;margin-top:0;font-family:var(--mono);font-size:12px;line-height:16px;color:var(--text2);background:var(--fill0);border-radius:6px;padding:5px 8px;word-break:break-all}
+.ac-ops{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.ac-menu{position:relative;display:inline-flex}
+.ac-menu-btn{padding:0 7px}
+.ac-menu-pop{
+  position:fixed;z-index:40;display:none;min-width:140px;padding:4px;
+  background:var(--bg1);border:1px solid var(--card-border);border-radius:8px;box-shadow:var(--shadow-2);
+}
+.ac-menu.open .ac-menu-pop{display:block}
+.mi{
+  display:flex;align-items:center;width:100%;height:32px;padding:0 10px;border:0;border-radius:6px;
+  background:transparent;color:var(--text0);font-family:var(--sans);font-size:14px;line-height:20px;
+  text-align:left;text-decoration:none;white-space:nowrap;cursor:pointer;
+}
+.mi:hover{background:var(--fill1)}
+.mi.danger{color:var(--danger)}
+.mi.danger:hover{background:var(--danger-bg)}
+@media(max-width:900px){
+  .acard>.ac-in{flex-direction:column;gap:12px}
+  .ac-wm-i{height:120%;opacity:.05}
+  html[data-theme=dark] .ac-wm-i{opacity:.07}
+}
+
 .empty{
   text-align:center;color:var(--text2);font-size:14px;line-height:20px;padding:34px 16px;
   border:1px dashed var(--border);border-radius:var(--radius);background:var(--bg1);

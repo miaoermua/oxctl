@@ -3,13 +3,15 @@
   "id": "transmission",
   "name": "transmission",
   "title": "Transmission",
-  "desc": "Transmission BT/PT 下载器（Docker 部署，LinuxServer 镜像）：WebUI 默认 9091 端口，登录账号由部署输入决定；配置、下载文件与种子监控目录保存在 /vol1/@appdata/transmission。",
+  "desc": "官方 Transmission BitTorrent 客户端。",
   "category": "下载",
   "order": 9,
   "homepage": "https://github.com/transmission/transmission",
   "docs": "https://github.com/linuxserver/docker-transmission",
-  "icon_url": "https://github.com/transmissionbt.png?size=256",
-  "icon_small_url": "https://github.com/transmissionbt.png?size=64",
+  "icon_url": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/transmission.png",
+  "icon_urls": [
+    "https://github.com/transmissionbt.png?size=256"
+  ],
   "version": "4.1.5",
   "port": 9091,
   "upstream": {

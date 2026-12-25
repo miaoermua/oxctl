@@ -3,12 +3,15 @@
   "id": "easytier-web",
   "name": "easytier-web",
   "title": "EasyTier Web 控制台",
-  "desc": "EasyTier 异地组网的自建 Web 控制台（easytier-web-embed）：在浏览器中注册账号、下发配置并管理 EasyTier 节点。",
+  "desc": "简单、去中心化的 Mesh VPN，支持 WireGuard。",
   "category": "网络",
   "order": 1,
   "homepage": "https://github.com/EasyTier/EasyTier",
   "docs": "https://www.easytier.top/guide/network/web-console.html",
-  "icon_url": "https://github.com/EasyTier.png?size=256",
+  "icon_url": "https://raw.githubusercontent.com/EasyTier/EasyTier/main/easytier-gui/src-tauri/icons/icon.png",
+  "icon_urls": [
+    "https://github.com/EasyTier.png?size=256"
+  ],
   "version": "2.7.2",
   "upstream": {
     "type": "github-release",

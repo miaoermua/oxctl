@@ -41,6 +41,8 @@ if [ -d "${SRC}/app/templates" ]; then
     done
 fi
 chmod 700 "${DATA}"
+# 更新 oxctl / 模板后清空图标缓存，下次打开面板重新联网拉取官方图标
+rm -rf "${DATA}/icons"
 if [ -f "${SRC}/app/ui/www/favicon.ico" ]; then
     install -m 0644 "${SRC}/app/ui/www/favicon.ico" "${PREFIX}/www/favicon.ico"
 fi

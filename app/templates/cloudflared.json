@@ -3,12 +3,15 @@
   "id": "cloudflared",
   "name": "cloudflared",
   "title": "Cloudflare Tunnel",
-  "desc": "Cloudflare Tunnel 客户端（cloudflared）：用 Tunnel Token 把本机服务安全暴露到 Cloudflare 边缘，无需公网 IP 或端口映射。本机状态页 /ready 由 oxctl 反向代理到桌面入口。",
+  "desc": "Cloudflare Tunnel 客户端。",
   "category": "网络",
   "order": 4,
   "homepage": "https://github.com/cloudflare/cloudflared",
   "docs": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/",
-  "icon_url": "https://github.com/cloudflare.png?size=256",
+  "icon_url": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/cloudflared.png",
+  "icon_urls": [
+    "https://github.com/cloudflare.png?size=256"
+  ],
   "version": "2026.12.2",
   "port": 20241,
   "upstream": {

@@ -3,13 +3,15 @@
   "id": "qbittorrent",
   "name": "qbittorrent",
   "title": "qBittorrent",
-  "desc": "qBittorrent BT/PT 下载器（Docker 部署，LinuxServer 镜像）：WebUI 默认 8080 端口，初始用户名 admin、临时密码见容器日志（docker logs oxctl-qbittorrent）；配置与下载文件保存在 /vol1/@appdata/qbittorrent。",
+  "desc": "qBittorrent BitTorrent 客户端。",
   "category": "下载",
   "order": 8,
   "homepage": "https://github.com/qbittorrent/qBittorrent",
   "docs": "https://github.com/linuxserver/docker-qbittorrent",
-  "icon_url": "https://github.com/qbittorrent.png?size=256",
-  "icon_small_url": "https://github.com/qbittorrent.png?size=64",
+  "icon_url": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/qbittorrent.png",
+  "icon_urls": [
+    "https://github.com/qbittorrent.png?size=256"
+  ],
   "version": "5.3.2",
   "port": 8080,
   "upstream": {

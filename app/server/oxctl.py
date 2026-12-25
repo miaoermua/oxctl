@@ -1796,7 +1796,15 @@ def _app_public(a):
 
 
 def list_apps(ctx):
-    return [_app_public(a) for a in ctx.state.get("apps", [])]
+    out = []
+    for a in ctx.state.get("apps", []):
+        d = _app_public(a)
+        try:
+            d["has_icon"] = _app_has_icon(ctx, a)
+        except Exception:
+            d["has_icon"] = False
+        out.append(d)
+    return out
 
 
 def _norm_app_target(v):
@@ -2034,6 +2042,10 @@ def delete_app(ctx, name, actor="ui"):
         return 500, {"ok": False, "error": "清理 appcenter 记录失败：%s" % (err2 or "psql error")}
     _deprovision_app(app["name"])
     ctx.state["apps"] = [a for a in ctx.state.get("apps", []) if a.get("name") != app["name"]]
+    try:
+        clear_icon_cache(ctx, template_id=app.get("template"), app_name=app["name"])
+    except Exception:
+        pass
     ctx.add_history("app.remove", app["name"], actor)
     return 200, {"ok": True, "removed": app["name"]}
 
@@ -2384,27 +2396,220 @@ def _docker_compose_cmd():
     return None, "未找到 docker compose（请先在 fnOS 安装并启用 Docker）"
 
 
+def _template_icon_urls(tpl):
+    """模板图标候选 URL：icon_url 优先，其后是 icon_urls 回退列表，最后 icon_small_url。"""
+    urls = []
+    for k in ("icon_url", "icon_small_url"):
+        u = tpl.get(k)
+        if isinstance(u, str) and u.strip():
+            urls.append(u.strip())
+    raw = tpl.get("icon_urls")
+    if isinstance(raw, list):
+        urls.extend([u.strip() for u in raw if isinstance(u, str) and u.strip()])
+    out = []
+    for u in urls:
+        if u not in out:
+            out.append(u)
+    return out
+
+
 def _fetch_template_icon(tpl, vars_, app_dir):
-    """下载模板图标：icon_url -> icon.png(256px)，icon_small_url -> icon_64.png(64px)。
-    返回 (big_path, small_path)；任意一张下载失败时回退到另一张，都没有则返回空串。"""
-    def _one(url, fn):
-        if not url:
-            return ""
-        try:
-            p = os.path.join(app_dir, fn)
-            _http_download(_render_final(url, vars_), p, timeout=30)
-            if os.path.getsize(p) < 64:
-                return ""
-            return p
-        except Exception:
-            return ""
-    big = _one(tpl.get("icon_url") or "", "icon.png")
-    small = _one(tpl.get("icon_small_url") or "", "icon_64.png")
+    """下载模板图标（按 icon_urls / icon_url 顺序回退）到 icon.png / icon_64.png。
+    返回 (big_path, small_path)；全部失败时返回空串。"""
+    def _one(urls, fn):
+        for url in urls:
+            try:
+                p = os.path.join(app_dir, fn)
+                _http_download(_render_final(url, vars_), p, timeout=30)
+                if os.path.getsize(p) >= 64:
+                    return p
+            except Exception:
+                continue
+        return ""
+    big = _one(_template_icon_urls(tpl), "icon.png")
+    small = _one([tpl["icon_small_url"]], "icon_64.png") if tpl.get("icon_small_url") else ""
     if not big:
         big = small
     if not small:
         small = big
     return big, small
+
+
+# ---------- 应用图标（运行时联网拉取官方图标，缓存在 fnOS 数据目录 icons/，不存仓库） ----------
+ICON_FETCH_TIMEOUT = 12
+ICON_MAX_BYTES = 2 * 1024 * 1024
+_ICON_LOCK = threading.Lock()
+_ICON_NEG = {}
+_ICON_NEG_TTL = 300
+
+
+def _sniff_image_mime(b):
+    if not b:
+        return ""
+    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if b.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b.startswith(b"\x00\x00\x01\x00") or b.startswith(b"\x00\x00\x02\x00"):
+        return "image/x-icon"
+    if b.startswith(b"BM"):
+        return "image/bmp"
+    head = b[:1024].lstrip().lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return "image/svg+xml"
+    return ""
+
+
+def _icon_cache_dir(ctx):
+    d = os.path.join(ctx.data_dir, "icons")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def _icon_cache_key(s):
+    return re.sub(r"[^a-z0-9._-]", "_", str(s or "").lower())[:80]
+
+
+def _icon_cache_path(ctx, kind, key):
+    return os.path.join(_icon_cache_dir(ctx), "%s-%s.img" % (kind, _icon_cache_key(key)))
+
+
+def clear_icon_cache(ctx, template_id=None, app_name=None):
+    """清空图标缓存（模板 / 应用更新或移除后调用），下次展示重新联网拉取。"""
+    targets = []
+    if template_id:
+        targets.append(("tpl", template_id))
+    if app_name:
+        targets.append(("app", app_name))
+    with _ICON_LOCK:
+        for kind, key in targets:
+            try:
+                os.remove(_icon_cache_path(ctx, kind, key))
+            except OSError:
+                pass
+            _ICON_NEG.pop((kind, _icon_cache_key(key)), None)
+
+
+def _app_icon_info(ctx, app):
+    """应用图标来源：返回 (本地图标文件, 网络候选 URL 列表)。
+    模板应用优先用 appcenter 已写入的官方图标文件；普通注入应用优先静态目录 icon.png，
+    再尝试 icon URL 与目标站点的 /favicon.ico。"""
+    urls = []
+    name = app.get("name") or ""
+    tpl = find_template(ctx, app.get("template") or "") if app.get("template") else None
+    if tpl:
+        for c in (os.path.join("/vol1/@appcenter", name, "ui", "images", "icon_64.png"),
+                  os.path.join("/var/apps", name, "ICON.PNG")):
+            try:
+                if c and os.path.isfile(c) and os.path.getsize(c) >= 64:
+                    return c, []
+            except OSError:
+                pass
+    if app.get("static"):
+        cand = os.path.join(app["static"], "icon.png")
+        try:
+            if os.path.isfile(cand) and os.path.getsize(cand) >= 64:
+                return cand, []
+        except OSError:
+            pass
+    icon = (app.get("icon") or "").strip()
+    if re.match(r"^https?://", icon):
+        urls.append(icon)
+    if tpl:
+        urls.extend(_template_icon_urls(tpl))
+    tgt = app.get("target") or ""
+    if re.match(r"^https?://", tgt):
+        try:
+            u = urlparse(tgt)
+            urls.append("%s://%s/favicon.ico" % (u.scheme, u.netloc))
+        except Exception:
+            pass
+    out = []
+    for u in urls:
+        if u not in out:
+            out.append(u)
+    return "", out
+
+
+def _app_has_icon(ctx, app):
+    local, urls = _app_icon_info(ctx, app)
+    return bool(local or urls)
+
+
+def get_icon(ctx, kind, key):
+    """获取图标，返回 (status, bytes, content_type)。成功即写入 icons/ 缓存；失败不落盘（内存短缓存 5 分钟）。"""
+    cache = _icon_cache_path(ctx, kind, key)
+    ck = (kind, _icon_cache_key(key))
+    if os.path.isfile(cache):
+        try:
+            with open(cache, "rb") as f:
+                data = f.read(ICON_MAX_BYTES + 1)
+            mime = _sniff_image_mime(data)
+            if mime and len(data) <= ICON_MAX_BYTES:
+                return 200, data, mime
+        except OSError:
+            pass
+    now = time.time()
+    with _ICON_LOCK:
+        if _ICON_NEG.get(ck, 0) > now:
+            return 404, b"", ""
+    local = ""
+    urls = []
+    if kind == "tpl":
+        tpl = find_template(ctx, key)
+        if tpl:
+            urls = _template_icon_urls(tpl)
+    else:
+        app = find_app(ctx, key)
+        if app:
+            local, urls = _app_icon_info(ctx, app)
+    data = b""
+    mime = ""
+    if local:
+        try:
+            with open(local, "rb") as f:
+                raw = f.read(ICON_MAX_BYTES + 1)
+            if 64 <= len(raw) <= ICON_MAX_BYTES:
+                m = _sniff_image_mime(raw)
+                if m:
+                    data, mime = raw, m
+        except OSError:
+            pass
+    if not data:
+        for u in urls:
+            try:
+                req = urllib.request.Request(u, headers={
+                    "User-Agent": "oxctl/%s" % APP_VERSION, "Accept": "image/*,*/*;q=0.8"})
+                with urllib.request.urlopen(req, timeout=ICON_FETCH_TIMEOUT) as r:
+                    raw = r.read(ICON_MAX_BYTES + 1)
+                if len(raw) < 64 or len(raw) > ICON_MAX_BYTES:
+                    continue
+                m = _sniff_image_mime(raw)
+                if not m:
+                    continue
+                data, mime = raw, m
+                break
+            except Exception:
+                continue
+    if not data or not mime:
+        with _ICON_LOCK:
+            _ICON_NEG[ck] = now + _ICON_NEG_TTL
+        return 404, b"", ""
+    try:
+        tmp = os.path.join(_icon_cache_dir(ctx), ".%s-%s.%d.tmp" % (kind, _icon_cache_key(key), threading.get_ident()))
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, cache)
+    except OSError:
+        pass
+    return 200, data, mime
 
 
 def _prepare_binary(ctx, tpl, vars_, staging):
@@ -2588,7 +2793,9 @@ def _template_public_info(ctx, tpl):
         "homepage": tpl.get("homepage", ""),
         "docs": tpl.get("docs", ""),
         "version": tpl.get("version", ""),
+        "port": tpl.get("port", ""),
         "kind": inst.get("type", ""),
+        "has_icon": bool(_template_icon_urls(tpl)),
         "inputs": _preview_inputs(tpl),
     }
     latest = latest_map.get(tpl["id"]) or {}
@@ -2699,6 +2906,10 @@ def install_template(ctx, tid, inputs, actor="ui"):
                         warning = "容器启动失败：%s" % ((e_s or o_s or ("rc=%d" % rc_s))[-300:])
                 if warning:
                     app["warning"] = warning
+                try:
+                    clear_icon_cache(ctx, template_id=tid, app_name=vars_["name"])
+                except Exception:
+                    pass
                 ctx.add_history("template.install", "%s %s%s" % (tid, vars_["version"], "（已登记，未启动）" if notice else ""), actor)
                 ctx.save()
                 out = {"ok": True, "app": _app_public(app), "template": _template_public_info(ctx, tpl)}
@@ -2762,6 +2973,10 @@ def update_template(ctx, tid, actor="ui"):
                         rc_r, o_r, e_r = _docker_app_action(app["name"], app["docker"], act)
                     if rc_r != 0 and not out.get("warning"):
                         out["warning"] = "文件已更新，但重启容器失败：%s" % ((e_r or o_r or ("rc=%d" % rc_r))[-300:])
+                try:
+                    clear_icon_cache(ctx, template_id=tid, app_name=vars_["name"])
+                except Exception:
+                    pass
                 ctx.add_history("template.update", "%s %s -> %s" % (tid, old_ver or "?", vars_["version"]), actor)
                 ctx.save()
                 out["app"] = _app_public(app)
@@ -3336,6 +3551,7 @@ def help_payload(ctx):
             {"method": "POST", "path": "/api/apps", "desc": "注入三方应用并写入桌面入口，body: {\"name\":\"demo\",\"title\":\"Demo\",\"target\":\"http://127.0.0.1:8080\"}；也可用 static 指定静态目录，exec 自动建 oxapp-<name>.service"},
             {"method": "POST", "path": "/api/apps/{name}/action", "desc": "应用启停：systemd 应用 start|stop|restart|enable|disable；docker 应用 start|stop|restart（docker compose）"},
             {"method": "DELETE", "path": "/api/apps/{name}", "desc": "移除桌面入口、路由与 oxctl 创建的 unit"},
+            {"method": "GET", "path": "/api/icon/{tpl|app}/{id}", "desc": "应用图标：服务端联网拉取官方图标并缓存到数据目录 icons/，失败返回 404（前端不显示）"},
             {"method": "GET", "path": "/api/templates", "desc": "应用模板列表（含安装状态、可更新版本）"},
             {"method": "POST", "path": "/api/templates/check", "desc": "检查上游最新版本（GitHub Release / 版本 JSON）"},
             {"method": "POST", "path": "/api/templates/{id}/install", "desc": "按模板部署为 fnOS 原生应用，body: {\"inputs\":{\"port\":\"11211\"}}"},
@@ -3427,6 +3643,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(b)
+
+    def _icon(self, kind, key):
+        ctx = self._ctx()
+        code, data, mime = get_icon(ctx, kind, key)
+        if code != 200 or not data:
+            return self._json(404, {"ok": False, "error": "icon not available"})
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _file(self, name, ctype):
         p = os.path.join(self.server.ctx.www_dir, name)
@@ -3671,6 +3899,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, help_payload(ctx))
                 if not self._authed(query):
                     return self._json(401, {"ok": False, "error": "unauthorized", "hint": "需要 %s 请求头或 ?token=" % TOKEN_HEADER})
+                m = re.match(r"^/api/icon/(tpl|app)/([^/]+)$", path)
+                if m:
+                    return self._icon(m.group(1), unquote(m.group(2)))
                 if path == "/api/state":
                     with ctx.lock:
                         return self._json(200, build_state(ctx))

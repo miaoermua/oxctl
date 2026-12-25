@@ -25,7 +25,7 @@
 - 程序/配置目录：`/opt/oxctl-apps/<name>/`（二进制在 `bin/`，脚本、compose 文件、`icon.png`/`icon_64.png` 在此目录）
 - 数据目录：`/vol1/@appdata/<name>/`（应用中心布局，卸载时随应用删除）
 - 应用名为模板里的 `name`，与「应用注入」共用同一命名空间；若 `apps` 里已存在同名应用则提示已存在。
-- 桌面图标：`_provision_app` 写 `/var/apps/<name>/ICON*.PNG` 与 `/vol1/@appcenter/<name>/ui/images/icon_{64,256}.png`，并注册 appcenter 四表；`trim_sac.entry` 由 `trim_sac` 自动同步出 fnOS 桌面图标与应用中心条目（模板支持 `icon_url` / `icon_small_url` 两张图，分别对应 256px 与 64px；下载失败回退 oxctl 默认图标）。`appcenter.app` 的 `install_volume_id` / `data_volume_id` 写为卷 ID（`1` = `/vol1`，`data_share_volume_id=0`、`version_id='0'`）：留空会让 `appcenter-cli start` 报 `APP_START_FAILED_INSTALL_VOLUME_NOT_FOUND`（code 11012）。
+- 桌面图标：`_provision_app` 写 `/var/apps/<name>/ICON*.PNG` 与 `/vol1/@appcenter/<name>/ui/images/icon_{64,256}.png`，并注册 appcenter 四表；`trim_sac.entry` 由 `trim_sac` 自动同步出 fnOS 桌面图标与应用中心条目（模板支持 `icon_url` + `icon_urls` 候选列表，按顺序回退下载官方图标；面板卡片图标经 `/api/icon/tpl/<id>` 运行时拉取并缓存到数据目录 `icons/`，不存仓库）。`appcenter.app` 的 `install_volume_id` / `data_volume_id` 写为卷 ID（`1` = `/vol1`，`data_share_volume_id=0`、`version_id='0'`）：留空会让 `appcenter-cli start` 报 `APP_START_FAILED_INSTALL_VOLUME_NOT_FOUND`（code 11012）。
 - **binary 类型**：创建 `/etc/systemd/system/oxapp-<name>.service`（`ExecStart` 为模板渲染出的 `exec`），appcenter 的 `cmd/main` 桥接到 `systemctl start/stop/restart/status <unit>`。
 - **docker 类型**（不建 systemd 单元，也不依赖 `exec`）：
   1. `install.compose` 渲染写入 `{{app_dir}}/<compose_file>`（建议顶层写 `name: "{{name}}"`，与项目名保持一致），并执行 `docker compose -f <compose> pull`；
@@ -76,7 +76,7 @@
 
 1. 生成 `/opt/oxctl-apps/peerbanhelper/docker-compose.yml`，镜像默认 `ghostchu/peerbanhelper:v<ver>`（Docker Hub 官方镜像，锁定版本），`name: peerbanhelper`、`network_mode: host`、数据卷 `/vol1/@appdata/peerbanhelper:/app/data`、`TZ=Asia/Shanghai`。
 2. 执行 `docker compose -f docker-compose.yml pull` 拉取镜像，生成 `oxctl-ctl.sh` 并把项目 `peerbanhelper` 登记进 `/usr/trim/etc/dockermgr.conf` 的 `projects`（重启 `dockermgr.service` 后 fnOS「Docker → Compose」可见，可在那里或 oxctl「应用」页启动/停止/重启）。安装后自动启动容器。
-3. 应用图标使用自定义图标：`icon_url` = `https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG`（256px），`icon_small_url` = `https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON.PNG`（64px），分别写入 `ICON_256.PNG`/`icon_256.png` 与 `ICON.PNG`/`icon_64.png`。
+3. 应用图标使用官方仓库图标：`icon_url` = `https://raw.githubusercontent.com/PBH-BTN/PeerBanHelper/master/src/main/resources/assets/icon.png`，`icon_urls` 回退到 `https://raw.githubusercontent.com/miaoermua/fnapp-peerbanhelper/main/ICON_256.PNG`，分别写入 `ICON_256.PNG`/`icon_256.png` 与 `ICON.PNG`/`icon_64.png`。
 4. 面板路由 `/oxapp/peerbanhelper/` 反代 `127.0.0.1:9898`；「打开」按钮为直连地址 `http://<host_ip>:9898/`（PBH 前端使用相对资源路径，子路径代理也可用）。
 5. 依赖 fnOS 已安装 Docker（`docker compose` 插件或 `docker-compose`，后端自动探测）。国内拉取失败可在部署弹窗把 `image` 改为镜像源地址（如 `registry.cn-hangzhou.aliyuncs.com/ghostchu/peerbanhelper:latest`）。
 6. 更新：重写 compose 镜像标签并 `pull`，若容器原本在运行则自动重启重建容器（有 `appcenter-cli` 时 `stopped → start`，否则 `oxctl-ctl.sh restart`），原本未启动则保持未启动；`/vol1/@appdata/peerbanhelper` 数据保留。卸载会 `compose down` 并从 fnOS Compose 列表注销。
@@ -145,6 +145,7 @@
   "homepage": "https://github.com/owner/repo",
   "docs": "https://example.com/docs",
   "icon_url": "https://github.com/owner.png?size=256",
+  "icon_urls": ["https://example.com/fallback-icon.png"],
   "version": "1.2.3",
   "port": 8080,
   "upstream": { "type": "github-release", "repo": "owner/repo", "prefix": "v" },
@@ -176,7 +177,7 @@
 | `inputs` | 安装时用户可填参数。`type` 支持 `text` / `port`；`default` 支持 `{{host_ip}}`、`{{version}}`、`{{port}}` 等内置变量；实际填写的值保存在应用记录 `template_inputs` 中，更新/重装时复用 |
 | `port`（顶层，可选） | 固定端口变量 `{{port}}`，当端口不开放为输入时使用 |
 | `open` | 面板「打开」按钮地址；不支持时留空 |
-| `icon_url` / `icon_small_url` | `icon_url` 为 256px 图标（写入 `ICON_256.PNG`/`icon_256.png`）；`icon_small_url` 可选，为 64px 图标（写入 `ICON.PNG`/`icon_64.png`，缺省或失败时复用 256px）。部署时下载到 `app_dir/icon.png`、`icon_64.png`；都失败则回退 oxctl 默认图标 |
+| `icon_url` / `icon_urls` / `icon_small_url` | `icon_url` 为官方图标地址（优先 PNG）；`icon_urls` 可选，为失败时按顺序回退的候选列表；`icon_small_url` 可选，为 64px 图标。部署时按 `icon_url` 优先、`icon_urls` 顺序回退下载到 `app_dir/icon.png`、`icon_64.png` 并写入 appcenter；全部失败回退 oxctl 默认图标。面板卡片图标由 `/api/icon/tpl/<id>` 运行时拉取并缓存到 `/var/lib/oxctl/icons/`（模板更新/应用更新时清空缓存重拉），拉取失败则不显示图标 |
 | `install.type` | `binary`（下载二进制/压缩包 + 可选写文件 + systemd）或 `docker`（compose 文件 + `docker compose pull` + 登记 fnOS Docker Compose + `oxctl-ctl.sh` 生命周期） |
 | `install.auto_start` | 仅 `docker` 类型。默认 `true`：安装后自动启动容器；设为 `false` 时只拉镜像/写 compose/登记，不启动容器，返回一次性 `notice` 提醒用户配置后手动启动（当前 `immich`、`qbittorrent`、`transmission` 使用） |
 | `install.target` | 反代上游；填入 `/oxapp/<name>/` 路由的目标地址，支持带路径（Tailscale 用根地址；cloudflared 用 `/ready`，根请求直达该路径） |
