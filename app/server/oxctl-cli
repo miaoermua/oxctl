@@ -2,10 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 miaoermua
 # oxctl-cli —— 供 AI / 终端通过本地 API 操作 OxCtl
-# 直接注入部署：数据目录 /var/lib/oxctl，本地 API http://127.0.0.1:16767。
-# 可用 OXCTL_DATA / OXCTL_URL 覆盖。
+# 直接注入部署：数据目录 /vol1/@appdata/oxctl（飞牛应用数据目录），本地 API http://127.0.0.1:16767。
+# 可用 OXCTL_DATA / OXCTL_URL 覆盖；旧版 /var/lib/oxctl 作为兜底。
 set -u
-if [ -n "${OXCTL_DATA:-}" ]; then DATA="${OXCTL_DATA}"; elif [ -d /var/lib/oxctl ]; then DATA=/var/lib/oxctl; else DATA="$(ls -d /vol*/@appdata/oxctl 2>/dev/null | head -1)"; fi
+if [ -n "${OXCTL_DATA:-}" ]; then
+  DATA="${OXCTL_DATA}"
+else
+  DATA=""
+  for d in /vol*/@appdata/oxctl /var/lib/oxctl; do
+    if [ -f "${d}/api.token" ]; then DATA="${d}"; break; fi
+  done
+  [ -n "${DATA}" ] || DATA=/vol1/@appdata/oxctl
+fi
 TOK="$(cat "${DATA}/api.token" 2>/dev/null)"
 BASE="${OXCTL_URL:-http://127.0.0.1:16767}"
 H1="X-OxCtl-Token: ${TOK}"

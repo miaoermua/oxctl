@@ -10,7 +10,7 @@
 | SSH | 用户 `admin`，密码见 `FNNAS_PASS`；`sudo -S` 用同一密码提权到 root |
 | fnOS 桌面 | `http://<fnOS-IP>:5666/` |
 | oxctl 面板 | `http://<fnOS-IP>:5666/oxctl/`（nginx → unix socket） |
-| oxctl TCP API | `http://127.0.0.1:16767`，token 在 `/var/lib/oxctl/api.token` |
+| oxctl TCP API | `http://127.0.0.1:16767`，token 在 `/vol1/@appdata/oxctl/api.token` |
 | 本地仓库 | `D:\Git\oxctl`（Windows，Git Bash） |
 
 连接信息用环境变量覆盖：`FNNAS_HOST`（目标机 IP）/ `FNNAS_USER` / `FNNAS_PASS`。
@@ -62,7 +62,7 @@ ss -ltnp | grep 16767   # 应只监听 127.0.0.1:16767
 - **nginx 自愈**：`nginx -t` 会按 `ng.conf.zip` 还原 conf.d，包内条目加密、只能追加不能读改，同名取最后一条。新配置必须追加进 zip，否则 nginx 重启后还原，`/oxctl/` 404 或 WS 断。
 - **WebSocket 与官方同协议**：`/oxctl/websocket?type=main`，文本帧 `{"req":"ping"}` → `{"res":"pong"}`，**不是 socket.io**；写操作后广播 `{"notify":["oxctl.state"]}`，前端 120ms 防抖拉 `/api/state`、断线指数退避重连。不要再加轮询或手动刷新。
 - **字体与弹窗对齐原生**：字体栈 `"PingFang SC","SF Pro Text","Helvetica Neue","Helvetica","Arial",sans-serif`；弹窗按 Semi Modal 令牌（遮罩浅色 `rgba(255,255,255,.7)` / 深色 `rgba(0,0,0,.6)`、12px 圆角、1px 边框、24px 内边距、18px/600 标题、36px 按钮）。免责声明只弹一次，localStorage 键 `oxctl_disclaimer_v1`；仪表板「运行权限 · 免责声明」可重开。
-- **guard 拦截**：hosts 只写 `swl.fnnas.com`、`cnf.fnnas.com`（`# >>> oxctl guard begin >>>` 区块，原文备份 `/var/lib/oxctl/hosts.before-oxctl`）。IP 只生成预留 nft 规则文本 `/var/lib/oxctl/guard-firewall.nft`（table `inet oxctl_guard`），**不下发**，`nft list ruleset` 里不应出现。
+- **guard 拦截**：hosts 只写 `swl.fnnas.com`、`cnf.fnnas.com`（`# >>> oxctl guard begin >>>` 区块，原文备份 `/vol1/@appdata/oxctl/hosts.before-oxctl`）。IP 只生成预留 nft 规则文本 `/vol1/@appdata/oxctl/guard-firewall.nft`（table `inet oxctl_guard`），**不下发**，`nft list ruleset` 里不应出现。
 - 端口固定 **16767**（`--tcp` 默认与 `deploy/oxctl.service` 一致）；旧端口 18765 已废弃。
 - `deploy/uninstall.sh` 默认**保留**注入应用 / `oxctl-*` 服务 / 数据目录，终端逐项询问；oxctl 自身始终卸载。
 - 权限：oxctl 以 root 运行（unit 无 `User=`）；`/oxctl/` 经 unix socket 免 token、**未接 fnOS 会话鉴权**；`api.token` 为 `0600 root`，普通用户调 CLI/API 需 sudo。

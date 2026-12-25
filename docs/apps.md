@@ -303,7 +303,7 @@ nginx `deploy/oxctl-apps.nginx.conf` 将 `/oxapp/` 整体反代到 `unix:/run/ox
 ## 操作示例（curl / CLI）
 
 ```bash
-TOK=$(cat /var/lib/oxctl/api.token)
+TOK=$(cat /vol1/@appdata/oxctl/api.token)
 BASE=http://127.0.0.1:16767
 
 # 端口反代

@@ -45,7 +45,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--data` | `/var/lib/oxctl` | 数据目录：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl` |
+| `--data` | `/vol1/@appdata/oxctl` | 数据目录（飞牛应用数据目录，即 `/var/apps/oxctl/var`）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl`；旧版默认 `/var/lib/oxctl` |
 | `--appdest` | 空 | 安装前缀标识，仅写入 `/api/state` 的 `app.appdest` |
 | `--www` | `/usr/local/oxctl/www` | 前端静态文件目录 |
 | `--socket` | `/run/oxctl/oxctl.sock` | unix socket 路径（启动时 chmod 0666，退出时删除） |
@@ -63,7 +63,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | `/opt/oxctl-apps/<name>/` | 模板应用的程序与配置目录（`bin/`、`start.sh`、`oxctl-ctl.sh`、`docker-compose.yml`、`icon.png`、`icon_64.png`） |
 | `/usr/trim/etc/dockermgr.conf` | fnOS Docker 管理服务配置；docker 类型模板会把 Compose 项目登记进 `projects` 并重启 `dockermgr.service`，卸载时移除 |
 | `/usr/local/bin/oxctl-cli` | CLI |
-| `/var/lib/oxctl/` | 数据目录（权限 700）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl` |
+| `/vol1/@appdata/oxctl/` | oxctl 数据目录（即 `/var/apps/oxctl/var`，权限 700）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl`；旧版位于 `/var/lib/oxctl`，升级时自动迁移 |
 | `/etc/systemd/system/oxctl.service` | oxctl 自身 systemd 单元 |
 | `/etc/systemd/system/oxctl-<name>.service` | 面板新建的自建服务的单元 |
 | `/etc/systemd/system/oxapp-<name>.service` | 注入应用自动创建的单元（`exec` 模式） |
@@ -71,8 +71,8 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | `/usr/trim/nginx/conf/conf.d/oxctl.conf` | `/oxctl/` 与 `/oxctl/websocket` 反代 |
 | `/usr/trim/nginx/conf/conf.d/oxctl-apps.conf` | `/oxapp/` 统一入口反代 |
 | `/var/apps/<name>/`、`/var/apps_ui/<name>` | 应用内容目录与 UI 软链 |
-| `/vol1/@app{center,conf,home,meta,temp,data}/<name>` | 应用的数据/配置/元信息目录 |
-| `/var/lib/oxctl/state.json` | 持久化状态（见下） |
+| `/vol1/@app{center,conf,home,meta,temp,data}/<name>` | 应用的数据/配置/元信息目录；oxctl 自身数据在 `/vol1/@appdata/oxctl`（`/var/apps/oxctl/var`），模板应用仍按各软件自身逻辑放在 `/vol1/@appdata/<name>` |
+| `/vol1/@appdata/oxctl/state.json` | 持久化状态（见下） |
 
 ### 数据文件
 
@@ -116,7 +116,7 @@ sudo bash deploy/install.sh
 /usr/local/bin/oxctl-cli state
 
 # 直接调 HTTP API
-TOK=$(cat /var/lib/oxctl/api.token)
+TOK=$(cat /vol1/@appdata/oxctl/api.token)
 curl -s -H "X-OxCtl-Token: $TOK" http://127.0.0.1:16767/api/state
 ```
 
