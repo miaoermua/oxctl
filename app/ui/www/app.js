@@ -12,18 +12,20 @@
     wsRetry: 0,
     reloadTimer: null,
     tplCurrent: null,
+    modeWarned: false,
     upgrading: false,
     upgradeDownloading: false
   };
 
   var TAB_META = {
     dashboard: ['仪表板', '本机系统环境与 oxctl 运行状态'],
-    templates: ['应用', '一键部署常用软件为fnOS原生应用，支持检查与更新'],
-    services: ['系统服务', '可视化添加与管理自建 systemd 服务，数据全部留在本机'],
-    apps: ['应用注入', '不走 fpk / 应用中心，直接把三方应用写入fnOS桌面入口与路由，由 oxctl 托管'],
-    guard: ['隐私与更新', '通过 /etc/hosts 与 apt 定时器拦截 fnOS 遥测和系统更新'],
+    templates: ['应用模板', '一键部署常用软件为 fnOS 原生应用，支持检查与更新'],
+    apps: ['应用管理', '统一管理注入应用、托管服务与登记的系统单元，数据全部留在本机'],
+    guard: ['系统控制', '选择外联拦截模式（禁用 / Hosts / Firewall），按分组控制 fnOS 系统服务外联'],
     about: ['关于', '版本信息与从 GitHub 覆盖更新 oxctl']
   };
+
+  var GUARD_MODE_LABELS = { off: '禁用', hosts: 'Hosts', firewall: 'Firewall' };
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -155,29 +157,41 @@
     $('d-datadir').textContent = a.data_dir || '—';
   }
 
+  function appIsRunning(a) {
+    if (!a.unit && !a.docker) return true;
+    return (a.status || {}).active === 'active';
+  }
+
   function renderHeader() {
     var s = S.state;
-    var running = s.services.filter(function (v) { return (v.status || {}).active === 'active'; }).length;
+    var apps = s.apps || [];
+    var svcRunning = s.services.filter(function (v) { return (v.status || {}).active === 'active'; }).length;
     var managed = s.services.filter(function (v) { return v.managed; }).length;
+    var adopted = s.services.length - managed;
+    var total = s.services.length + apps.length;
+    var running = svcRunning + apps.filter(appIsRunning).length;
     var guardOn = 0, domainCount = 0;
+    var mode = s.guard.mode || 'off';
     Object.keys(s.guard.enabled || {}).forEach(function (k) {
       if (s.guard.enabled[k]) {
         guardOn++;
         domainCount += ((s.guard.groups[k] || {}).domains || []).length;
       }
     });
-    $('st-total').textContent = s.services.length;
-    $('st-total-d').textContent = '托管 ' + managed + ' · 系统 ' + (s.services.length - managed);
+    if (mode === 'off') { guardOn = 0; domainCount = 0; }
+    $('st-total').textContent = total;
+    $('st-total-d').textContent = '应用 ' + apps.length + ' · 服务 ' + managed + ' · 系统 ' + adopted;
     $('st-running').textContent = running;
-    $('st-running-d').textContent = running === s.services.length ? '全部运行中' : (s.services.length - running) + ' 个未运行';
+    $('st-running-d').textContent = !total ? '暂无托管项目' : (running === total ? '全部运行中' : (total - running) + ' 个未运行');
     $('st-domain').textContent = domainCount;
-    $('st-domain-d').textContent = guardOn ? guardOn + ' 组拦截已开启' : '当前全部放行';
+    $('st-domain-d').textContent = mode === 'off' ? '当前未启用拦截' : (GUARD_MODE_LABELS[mode] + ' · ' + (guardOn ? guardOn + ' 组拦截' : '未选分组'));
   }
 
   function renderServices() {
     var s = S.state, el = $('svc-list');
+    if ($('svc-count')) $('svc-count').textContent = s.services.length;
     if (!s.services.length) {
-      el.innerHTML = '<div class="empty">还没有服务</div>';
+      el.innerHTML = '<div class="empty">还没有服务。点上方「添加服务」创建 oxctl 托管的 systemd 单元，或「登记已有服务」接入系统已有单元。</div>';
       return;
     }
     el.innerHTML = s.services.map(function (v) {
@@ -231,13 +245,15 @@
   function renderApps() {
     var s = S.state, el = $('app-list');
     var apps = s.apps || [];
+    if ($('app-count')) $('app-count').textContent = apps.length;
     if (!apps.length) {
-      el.innerHTML = '<div class="empty">还没有注入应用</div>';
+      el.innerHTML = '<div class="empty">还没有注入应用。点上方「注入应用」把三方应用写入桌面入口与 /oxapp/ 路由。</div>';
       return;
     }
     el.innerHTML = apps.map(function (a) {
       var st = a.status || {}, kind = stKind(st), running = kind === 'running';
       var life = !!(a.unit || a.docker);
+      var unitEnabled = st.enabled === 'enabled';
       var ops = [];
       ops.push('<a class="btn sm" href="/oxapp/' + encodeURIComponent(a.name) + '/" target="_blank" rel="noopener">打开</a>');
       if (life) {
@@ -247,6 +263,11 @@
         } else {
           ops.push('<button class="btn sm primary" data-app-op="start" data-key="' + esc(a.name) + '">启动</button>');
         }
+      }
+      if (a.unit) {
+        if (unitEnabled) ops.push('<button class="btn sm ghost" data-app-op="disable" data-key="' + esc(a.name) + '">取消自启</button>');
+        else ops.push('<button class="btn sm ghost" data-app-op="enable" data-key="' + esc(a.name) + '">启用自启</button>');
+        ops.push('<button class="btn sm ghost" data-app-logs="' + esc(a.name) + '" data-unit="' + esc(a.unit) + '">日志</button>');
       }
       ops.push('<button class="btn sm danger" data-app-del="' + esc(a.name) + '">移除</button>');
       var dotCls = !life ? 'on' : kind === 'running' ? 'on' : kind === 'failed' ? 'failed' : kind === 'pending' ? 'pending' : 'off';
@@ -272,6 +293,7 @@
               '<span>路由 <b class="mono">' + esc(a.route) + '</b></span>' +
               (a.static ? '<span>静态目录 <b class="mono">' + esc(a.static) + '</b></span>' : '') +
               (a.target ? '<span>上游 <b class="mono">' + esc(a.target) + '</b></span>' : '') +
+              (a.unit ? '<span>自启 <b>' + (unitEnabled ? '已启用' : '未启用') + '</b></span>' : '') +
               (st.pid ? '<span>PID <b>' + esc(st.pid) + '</b></span>' : '') +
               (a.docker ? '<span>Compose 文件 <b class="mono">' + esc((a.docker.folder || '') + '/' + (a.docker.config_file || 'docker-compose.yml')) + '</b></span>' : '') +
             '</div>' +
@@ -294,17 +316,40 @@
 
   function renderGuard() {
     var g = S.state.guard, el = $('guard-cards');
-    var order = ['telemetry', 'update', 'docker'];
+    var mode = g.mode || 'off';
+    var fw = g.firewall || {};
+    var sel = $('guard-mode');
+    if (sel && sel.value !== mode) sel.value = mode;
+    var mt = $('guard-mode-tag');
+    if (mt) mt.textContent = GUARD_MODE_LABELS[mode] || mode;
+    var notes = {
+      off: '当前不写 hosts、不下发 nftables；下方分组开关只作记忆，切到 Hosts / Firewall 后生效。',
+      hosts: '写入 /etc/hosts：已开启分组的域名 → 0.0.0.0；不启用 nftables。',
+      firewall: 'Hosts（/etc/hosts）+ nftables（table ' + (fw.table || 'inet oxctl_guard') + ' 按 IP drop 已开启分组），等级最高。'
+    };
+    if ($('guard-mode-note')) {
+      $('guard-mode-note').textContent = (notes[mode] || '') + (fw.error ? ' nftables 下发失败：' + fw.error : '');
+    }
+    var order = Object.keys(g.groups || {});
+    var activeCount = 0;
     el.innerHTML = order.map(function (k) {
       var meta = g.groups[k], on = !!g.enabled[k];
+      if (on) activeCount++;
+      var tag = on
+        ? (mode === 'off' ? '<span class="tag">已选（未启用）</span>' : '<span class="tag success">已拦截</span>')
+        : '<span class="tag">放行</span>';
       return '' +
         '<div class="guard-item">' +
           '<div class="ginfo">' +
-            '<div class="gt">' + esc(meta.label) +
-              (on ? '<span class="tag success">已拦截</span>' : '<span class="tag">放行</span>') +
-            '</div>' +
+            '<div class="gt">' + esc(meta.label) + tag + '</div>' +
             '<div class="gd">' + esc(meta.desc) + '</div>' +
-            '<div class="gdomains">' + meta.domains.map(function (d) { return '<span class="chip">' + esc(d) + '</span>'; }).join('') + '</div>' +
+            '<div class="gdetails">' + (meta.domains || []).map(function (d) {
+              var note = (meta.details || {})[d] || '';
+              return '<div class="gdetail"><span class="chip">' + esc(d) + '</span>' +
+                (note ? '<span class="gdn">' + esc(note) + '</span>' : '') + '</div>';
+            }).join('') + '</div>' +
+            (meta.scope ? '<div class="gscope"><span class="gsk">作用域</span>' + esc(meta.scope) + '</div>' : '') +
+            (meta.impact ? '<div class="gimpact">影响：' + esc(meta.impact) + '</div>' : '') +
           '</div>' +
           '<label class="switch" title="切换">' +
             '<input type="checkbox" data-guard="' + esc(k) + '"' + (on ? ' checked' : '') + '>' +
@@ -312,8 +357,16 @@
           '</label>' +
         '</div>';
     }).join('');
+    if ($('guard-active-tag')) $('guard-active-tag').textContent = '模式：' + (GUARD_MODE_LABELS[mode] || mode) + ' · ' + activeCount + '/' + order.length + ' 组开启';
     $('bak-path').textContent = g.hosts_backup || '—';
+    if ($('st-mode')) $('st-mode').textContent = (GUARD_MODE_LABELS[mode] || mode) + '（' + mode + '）';
     $('st-hosts').innerHTML = g.hosts_block && g.hosts_block.length ? g.hosts_block.map(esc).join('<br>') : '<span class="muted">（无拦截条目）</span>';
+    var fwEl = $('st-fw');
+    if (fwEl) {
+      if (mode !== 'firewall') fwEl.textContent = '未启用（当前模式：' + (GUARD_MODE_LABELS[mode] || mode) + '）';
+      else if (fw.applied) fwEl.textContent = '已下发（table ' + (fw.table || 'inet oxctl_guard') + '，按 IP drop）';
+      else fwEl.textContent = '未下发（' + (fw.error || '无可下发规则或 nft 不可用') + '）';
+    }
     var tm = [];
     Object.keys(g.timers || {}).forEach(function (t) {
       var v = g.timers[t];
@@ -602,7 +655,8 @@
     try {
       var body = {}; body[k] = on;
       await api('api/guard', { method: 'POST', body: body });
-      toast((on ? '已拦截：' : '已放行：') + S.state.guard.groups[k].label, 'ok');
+      var off = (S.state.guard.mode || 'off') === 'off';
+      toast((on ? '已选中分组：' : '已放行：') + S.state.guard.groups[k].label + (off ? '（当前为禁用模式，切换模式后生效）' : ''), 'ok');
     } catch (e) { showErr(e); }
     await load(true);
   }
@@ -718,7 +772,7 @@
   }
   // ---------- 事件 ----------
   document.addEventListener('click', function (ev) {
-    var t = ev.target.closest('[data-tab],[data-svc-op],[data-svc-logs],[data-svc-del],[data-svc-unadopt],[data-app-op],[data-app-del],[data-tpl-install],[data-tpl-update],[data-tpl-rm]');
+    var t = ev.target.closest('[data-tab],[data-svc-op],[data-svc-logs],[data-svc-del],[data-svc-unadopt],[data-app-op],[data-app-logs],[data-app-del],[data-tpl-install],[data-tpl-update],[data-tpl-rm]');
     if (!t) return;
     if (t.dataset.tab) {
       document.querySelectorAll('.nav-item').forEach(function (x) { x.classList.toggle('active', x === t); });
@@ -731,6 +785,7 @@
     if (t.dataset.tplInstall) { openTplModal(t.dataset.tplInstall); return; }
     if (t.dataset.tplUpdate) { tplUpdate(t.dataset.tplUpdate, t); return; }
     if (t.dataset.tplRm) { tplRemove(t.dataset.tplRm); return; }
+    if (t.dataset.appLogs) { openLogs(t.dataset.appLogs, t.dataset.unit); return; }
     if (t.dataset.appOp) { appOp(t.dataset.key, t.dataset.appOp, t); return; }
     if (t.dataset.appDel) {
       if (!confirm('移除注入应用 ' + t.dataset.appDel + ' ？将删除桌面入口与路由；oxctl 创建的 unit 会一并停止并移除。')) return;
@@ -765,34 +820,77 @@
     if (i) toggleGuard(i.dataset.guard, i.checked, i);
   });
 
+  var FORM_CARDS = ['app-add-card', 'add-card', 'adopt-card'];
+  function toggleFormCard(id) {
+    var c = $(id), open = c.style.display === 'none';
+    FORM_CARDS.forEach(function (x) { if (x !== id) $(x).style.display = 'none'; });
+    c.style.display = open ? '' : 'none';
+    return open;
+  }
+  async function loadUnitSuggest() {
+    var tip = $('adopt-tip'), dl = $('unit-suggest');
+    try {
+      var d = await api('api/systemd/units');
+      var units = d.units || [];
+      dl.innerHTML = units.map(function (u) { return '<option value="' + esc(u) + '"></option>'; }).join('');
+      tip.textContent = units.length
+        ? '可登记的系统 systemd 服务单元 ' + units.length + ' 个（已登记与 oxctl 自身单元已排除），输入关键字可筛选。'
+        : '没有可登记的新单元（系统单元均已登记，或 systemctl 不可用）。';
+    } catch (e) {
+      tip.textContent = '读取系统单元列表失败，可直接手动输入 unit 名称。';
+    }
+  }
   $('btn-show-add').onclick = function () {
-    var c = $('add-card');
-    c.style.display = c.style.display === 'none' ? '' : 'none';
-    $('adopt-card').style.display = 'none';
-    if (c.style.display === '') $('f-name').focus();
+    if (toggleFormCard('add-card')) $('f-name').focus();
   };
   $('btn-show-adopt').onclick = function () {
-    var c = $('adopt-card');
-    c.style.display = c.style.display === 'none' ? '' : 'none';
-    $('add-card').style.display = 'none';
+    if (toggleFormCard('adopt-card')) { $('f-unit').focus(); loadUnitSuggest(); }
   };
   $('btn-cancel-add').onclick = function () { $('add-card').style.display = 'none'; };
   $('btn-show-app-add').onclick = function () {
-    var c = $('app-add-card');
-    c.style.display = c.style.display === 'none' ? '' : 'none';
-    if (c.style.display === '') $('a-name').focus();
+    if (toggleFormCard('app-add-card')) $('a-name').focus();
   };
   $('btn-app-cancel').onclick = function () { $('app-add-card').style.display = 'none'; };
   $('btn-app-create').onclick = doCreateApp;
   $('btn-create').onclick = doCreate;
   $('btn-adopt').onclick = doAdopt;
   $('btn-guard-apply').onclick = async function () {
-    try { await api('api/guard/apply', { method: 'POST', body: {} }); toast('已重新应用 hosts', 'ok'); }
+    try { await api('api/guard/apply', { method: 'POST', body: {} }); toast('已按当前模式重新应用拦截规则', 'ok'); }
     catch (e) { showErr(e); }
     await load(true);
   };
+  var pendingGuardMode = null;
+  async function setGuardMode(mode) {
+    try {
+      await api('api/guard', { method: 'POST', body: { mode: mode } });
+      toast('已切换拦截模式：' + (GUARD_MODE_LABELS[mode] || mode), 'ok');
+    } catch (e) { showErr(e); }
+    await load(true);
+  }
+  function closeModeModal() { $('mode-modal').classList.remove('show'); pendingGuardMode = null; }
+  $('guard-mode').addEventListener('change', function () {
+    var want = this.value, cur = ((S.state && S.state.guard && S.state.guard.mode) || 'off');
+    if (want === cur) return;
+    if (!S.modeWarned) {
+      pendingGuardMode = want;
+      this.value = cur;
+      $('mode-modal-sub').textContent = '将拦截模式从「' + (GUARD_MODE_LABELS[cur] || cur) + '」切换为「' + (GUARD_MODE_LABELS[want] || want) + '」；此警告首次切换时提示一次。';
+      $('mode-modal').classList.add('show');
+      return;
+    }
+    setGuardMode(want);
+  });
+  $('btn-mode-ok').onclick = function () { var m = pendingGuardMode; closeModeModal(); if (m) { S.modeWarned = true; setGuardMode(m); } };
+  $('btn-mode-cancel').onclick = function () { closeModeModal(); $('guard-mode').value = ((S.state && S.state.guard && S.state.guard.mode) || 'off'); };
+  $('btn-mode-cancel2').onclick = function () { closeModeModal(); $('guard-mode').value = ((S.state && S.state.guard && S.state.guard.mode) || 'off'); };
+  $('mode-modal').addEventListener('click', function (e) { if (e.target === $('mode-modal')) { closeModeModal(); $('guard-mode').value = ((S.state && S.state.guard && S.state.guard.mode) || 'off'); } });
   $('btn-guard-clear').onclick = async function () {
-    try { await api('api/guard', { method: 'POST', body: { telemetry: false, update: false, docker: false } }); toast('已关闭全部拦截并还原 hosts', 'ok'); }
+    try {
+      var body = { mode: 'off' };
+      Object.keys(S.state.guard.groups || {}).forEach(function (k) { body[k] = false; });
+      await api('api/guard', { method: 'POST', body: body });
+      toast('已关闭全部拦截并还原 hosts / nftables', 'ok');
+    }
     catch (e) { showErr(e); }
     await load(true);
   };

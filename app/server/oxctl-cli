@@ -35,8 +35,12 @@ case "${cmd}" in
     curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/guard"
     ;;
   guard)
-    # guard <telemetry|update|docker> <on|off>
-    post "/api/guard" "$(python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2] in ("on","1","true","yes")}))' "$1" "${2:-on}")"
+    # guard mode <off|hosts|firewall>  |  guard <telemetry|update|docker> <on|off>
+    if [ "${1:-}" = "mode" ]; then
+      post "/api/guard" "$(python3 -c 'import json,sys; print(json.dumps({"mode": sys.argv[1]}))' "${2:-off}")"
+    else
+      post "/api/guard" "$(python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2] in ("on","1","true","yes")}))' "$1" "${2:-on}")"
+    fi
     ;;
   add)
     # add <name> <exec...> [title] [workdir]   —— 以 --title= / --workdir= / --user= / --restart= / --desc= 传可选参数

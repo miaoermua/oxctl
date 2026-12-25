@@ -28,7 +28,7 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
         ▼              ▼                ▼                  ▼
   systemctl /    /etc/hosts +     trim_sac / appcenter   journalctl
   journalctl     apt 定时器       PostgreSQL + /var/apps  （服务日志）
-  (自建服务)      (遥测/更新拦截)   (应用注入与桌面入口)
+  (自建服务/系统单元) (系统控制: hosts/nft) (注入应用与桌面入口)
 ```
 
 - 所有路径统一支持 `/app/oxctl/` 前缀（nginx 反代时改写用），后端会自动剥离。
@@ -69,7 +69,7 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | `oxctl-upgrade.service`（临时） | 「关于」页从 GitHub 覆盖更新时由 `systemd-run --unit=oxctl-upgrade --collect` 创建的独立单元，执行 `deploy/install.sh` 后自动回收（避免重启 oxctl 时杀掉更新进程） |
 | `/etc/systemd/system/oxctl-<name>.service` | 面板新建的自建服务的单元 |
 | `/etc/systemd/system/oxapp-<name>.service` | 注入应用自动创建的单元（`exec` 模式） |
-| `/etc/hosts` | 遥测/更新拦截区块（带 `# >>> oxctl guard begin >>>` 标记） |
+| `/etc/hosts` | 系统控制拦截区块（带 `# >>> oxctl guard begin >>>` 标记；仅 Hosts / Firewall 模式写入，禁用时清空） |
 | `/usr/trim/nginx/conf/conf.d/oxctl.conf` | `/oxctl/` 与 `/oxctl/websocket` 反代 |
 | `/usr/trim/nginx/conf/conf.d/oxctl-apps.conf` | `/oxapp/` 统一入口反代 |
 | `/var/apps/<name>/`、`/var/apps_ui/<name>` | 应用内容目录与 UI 软链 |
@@ -87,7 +87,7 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   "services": [],
   "apps": [],
   "adopted": [],
-  "guard": { "telemetry": false, "update": false, "docker": false },
+  "guard": { "mode": "off", "telemetry": false, "appcenter": false, "liveupdate": false, "events": false, "mediasvc": false, "update": false, "docker": false },
   "timers_original": null,
   "history": [],
   "template_latest": {},
@@ -98,7 +98,7 @@ OxCtl 是 fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   - `services`：oxctl 创建的自建 systemd 服务记录。
   - `apps`：注入的三方应用记录。
   - `adopted`：登记显示的已有系统单元。
-  - `guard`：三组拦截开关及 `applied_at`。
+  - `guard`：拦截模式 `mode`（`off` 禁用 / `hosts` / `firewall`，firewall 包含 hosts 并下发 nftables）、七组拦截开关（`telemetry` / `appcenter` / `liveupdate` / `events` / `mediasvc` / `update` / `docker`）、`firewall_error` 及 `applied_at`。
   - `timers_original`：首次开启 `update` 拦截前的 apt 定时器 enabled 状态（用于关闭拦截时还原）。
   - `history`：操作历史，最多保留最近 80 条（`ts`、`action`、`detail`、`actor`）。
   - `template_latest`：应用模板最近一次上游版本检查结果 `{ "<id>": { "version": "...", "checked_at": "..." } }`（失败时为 `error`）。

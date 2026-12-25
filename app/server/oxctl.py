@@ -58,23 +58,92 @@ APP_ROUTE_PREFIX = "/oxapp/"
 # fnOS 实测外联域名（只读审计结论），按用途分组；拦截 = /etc/hosts 指向 0.0.0.0
 # ips/ips6 为各域名实测解析结果（2026-12-25 复核），作为防火墙规则预留数据，暂不下发；
 # ips_extra 为 conntrack 观测到、归属未确认的地址。CDN 域名（static2）的 IP 会轮换，启用前需重采。
+# scope 为作用域：该组被拦截时对应受限的应用/服务（fnOS 进程名）；impact 为对功能的影响说明；details 为逐域名用途。
+ALB_IPS = ["39.108.138.95", "47.106.94.205", "47.113.120.89", "119.23.47.110", "120.77.175.196"]
 GUARD_GROUPS = {
     "telemetry": {
         "label": "遥测与配置外联",
         "desc": "trim_sac 心跳/安全配置下发（cnf）、trim_license 软授权校验（swl）、ai_manager 白名单拉取",
+        "scope": "trim_license（swl 软授权）、trim_sac（cnf 配置/心跳）、ai_manager（nvidia 白名单）",
+        "impact": "只停在线校验与配置拉取；已生效的授权、策略与 AI 运行时白名单继续在本地生效，不会立即失效，只是不再跟随云端更新。",
         "domains": ["swl.fnnas.com", "cnf.fnnas.com"],
-        "ips": [
-            "39.108.138.95", "47.106.94.205", "47.113.120.89", "119.23.47.110", "120.77.175.196",
-            "120.79.144.119", "119.23.67.10",
-        ],
+        "details": {
+            "swl.fnnas.com": "trim_license 软授权校验（/api/v2/license/check）",
+            "cnf.fnnas.com": "trim_sac 安全配置/心跳下发；ai_manager 拉取 nvidia runtime 白名单（/api/v2/vals?keys=ai-manager）",
+        },
+        "ips": ALB_IPS + ["120.79.144.119", "119.23.67.10"],
         "ips6": [],
         "ips_extra": ["112.74.35.103"],
+        "default": False,
+    },
+    "appcenter": {
+        "label": "应用中心轮询",
+        "desc": "trim_app_center 后台轮询（实测每 5.1 秒一次短 TLS 连接）",
+        "scope": "trim_app_center",
+        "impact": "仅应用中心的后台轮询；已安装应用运行、桌面入口与其他服务不受影响，依赖该接口的在线列表/备份还原任务领取可能延迟或不可用。",
+        "domains": ["aps.fnnas.com"],
+        "details": {
+            "aps.fnnas.com": "trim_app_center 后台轮询（https://aps.fnnas.com/api/v1；二进制内相邻字符串含 backup_restore_task_consumer）",
+        },
+        "ips": ALB_IPS,
+        "ips6": [],
+        "ips_extra": [],
+        "default": False,
+    },
+    "liveupdate": {
+        "label": "实时更新与热修复",
+        "desc": "updatemgr / liveupdate 的实时更新检查报告与热修复包下载",
+        "scope": "updatemgr（liveupdate）",
+        "impact": "仅实时更新的检查、上报与热修复包下载；不影响系统更新源（见「系统更新源」）与已安装版本。",
+        "domains": ["apiv2-liveupdate.fnnas.com", "hotfix-liveupdate.fnnas.com"],
+        "details": {
+            "apiv2-liveupdate.fnnas.com": "liveupdate 检查/上报（https://apiv2-liveupdate.fnnas.com/report?mi=）",
+            "hotfix-liveupdate.fnnas.com": "liveupdate 热修复（hotfix）包下载",
+        },
+        "ips": ALB_IPS + ["47.106.162.249", "47.106.10.160", "47.106.134.244"],
+        "ips6": [],
+        "ips_extra": [],
+        "default": False,
+    },
+    "events": {
+        "label": "事件埋点",
+        "desc": "fnOS 各服务共用的事件上报（resmon_service 日志中的 Send/Submit EventTracker）",
+        "scope": "trim_sac、trim_app_center、trim_license、updatemgr、resmon_service",
+        "impact": "仅云端事件统计（使用行为/资源监控埋点）；只上报数据，本机功能与资源监控页面不受影响。",
+        "domains": ["event.fnnas.com"],
+        "details": {
+            "event.fnnas.com": "事件上报（https://event.fnnas.com/api/v1/be）；字符串嵌在 trim_sac / trim_app_center / trim_license / updatemgr / resmon_service",
+        },
+        "ips": ALB_IPS,
+        "ips6": [],
+        "ips_extra": [],
+        "default": False,
+    },
+    "mediasvc": {
+        "label": "影视刮削与字幕",
+        "desc": "trim_app_center 内嵌配置中的影视刮削源与字幕服务地址",
+        "scope": "trim_app_center（影视刮削与字幕，按需触发）",
+        "impact": "仅影视刮削（海报/元数据）与在线字幕搜索下载；不影响播放、本地文件与已刮削数据，只在触发刮削/字幕功能时访问。",
+        "domains": ["mediasvc.fnnas.com", "subtitle-service.fnnas.com"],
+        "details": {
+            "mediasvc.fnnas.com": "影视元数据/图片刮削（item_url，image_scrap）",
+            "subtitle-service.fnnas.com": "在线字幕搜索与下载（subtitle_url /v1）",
+        },
+        "ips": ALB_IPS,
+        "ips6": [],
+        "ips_extra": [],
         "default": False,
     },
     "update": {
         "label": "系统更新源",
         "desc": "阻止 updatemgr / apt 拉取 fnOS 更新（repo、static2），并同时暂停 apt 每日定时器",
+        "scope": "updatemgr、apt 每日定时器",
+        "impact": "停止 fnOS 系统更新检查与更新包下载，并暂停两个 apt 每日定时器；不影响已安装版本、应用与当前运行服务。",
         "domains": ["repo.fnnas.com", "static2.fnnas.com"],
+        "details": {
+            "repo.fnnas.com": "fnOS 系统更新仓库（updatemgr / apt 拉取）",
+            "static2.fnnas.com": "系统更新静态资源/更新包（CDN，IP 会轮换）",
+        },
         "ips": ["118.212.232.41", "112.90.45.172", "112.90.45.175"],
         "ips6": [
             "2408:874c:0:12::76d4:e829",
@@ -87,7 +156,12 @@ GUARD_GROUPS = {
     "docker": {
         "label": "Docker 官方镜像源",
         "desc": "fnOS 内置 Docker 的镜像加速域名（可选，启用后无法从官方源拉取镜像）",
+        "scope": "dockermgr（Docker 守护进程镜像加速）",
+        "impact": "仅 fnOS 内置 Docker 的官方镜像加速域名；启用后无法从官方源拉取镜像，不影响已拉取的本地镜像与运行中的容器。",
         "domains": ["docker.fnnas.com"],
+        "details": {
+            "docker.fnnas.com": "fnOS 内置 Docker 的官方镜像加速源",
+        },
         "ips": ["171.15.36.24"],
         "ips6": [],
         "ips_extra": [],
@@ -95,9 +169,10 @@ GUARD_GROUPS = {
     },
 }
 
-# 防火墙规则预留：按分组生成 nftables 规则文本，但目前只展示、不下发（applied=False）
+# 外联拦截模式（等级递增）：off 禁用（不拦截） < hosts（/etc/hosts 0.0.0.0） < firewall（Hosts + nftables 按 IP 丢包）
+GUARD_MODES = ("off", "hosts", "firewall")
+GUARD_MODE_LABELS = {"off": "禁用", "hosts": "Hosts", "firewall": "Firewall"}
 GUARD_FIREWALL_TABLE = "inet oxctl_guard"
-GUARD_FIREWALL_APPLIED = False
 
 # 应用模板：模板 JSON 位于 <安装目录>/templates（安装后 /usr/local/oxctl/templates），
 # 模板部署的二进制/配置放在 TEMPLATE_ROOT/<name>，持久数据放在 /vol1/@appdata/<name>。
@@ -295,7 +370,7 @@ class Ctx:
             "services": [],
             "apps": [],
             "adopted": [],
-            "guard": {k: v["default"] for k, v in GUARD_GROUPS.items()},
+            "guard": {"mode": "off", **{k: v["default"] for k, v in GUARD_GROUPS.items()}},
             "timers_original": None,
             "history": [],
             "template_latest": {},
@@ -582,17 +657,58 @@ def unadopt_service(ctx, unit, actor="ui"):
     return 200, {"ok": True, "unit": u}
 
 
+def _app_unit_by_key(ctx, key):
+    """按应用 name 或 unit 名找到注入应用的 systemd 单元（无单元返回空串）。"""
+    k = (key or "").strip()
+    if not k:
+        return ""
+    cand = k if k.endswith(".service") else k + ".service"
+    for a in ctx.state.get("apps", []):
+        u = a.get("unit") or ""
+        if u and (a.get("name") == k or u == cand or u == k):
+            return u
+    return ""
+
+
 def service_logs(ctx, key, lines=80):
     rec, kind = find_service(ctx, key)
-    if not rec:
+    unit = rec["unit"] if rec else _app_unit_by_key(ctx, key)
+    if not unit:
         return 404, {"ok": False, "error": "未找到服务：%s" % key}
-    unit = rec["unit"]
     lines = max(5, min(500, int(lines or 80)))
     rc, out, err = run(["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso"], timeout=15)
     text = out if rc == 0 else (out + "\n" + err).strip()
     if len(text) > 30000:
         text = text[-30000:]
     return 200, {"ok": True, "unit": unit, "lines": lines, "log": text or "(暂无日志)"}
+
+
+def list_adoptable_units(ctx):
+    """列出可登记的 systemd 服务单元：排除已登记（服务/登记/应用单元）与 oxctl 自身。"""
+    rc, out, err = run(["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"], timeout=15)
+    if rc != 0:
+        rc, out, err = run(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager"], timeout=15)
+    if rc != 0:
+        return 200, {"ok": True, "units": [], "error": (err or out or "systemctl 不可用")[-200:]}
+    with ctx.lock:
+        taken = {s["unit"] for s in ctx.state.get("services", [])}
+        taken |= {a["unit"] for a in ctx.state.get("adopted", [])}
+        taken |= {a["unit"] for a in ctx.state.get("apps", []) if a.get("unit")}
+    taken |= {"oxctl.service"}
+    units = []
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s.startswith("●"):
+            s = s[1:].strip()
+        parts = s.split()
+        if not parts:
+            continue
+        u = parts[0]
+        if not u.endswith(".service") or u in taken:
+            continue
+        units.append(u)
+    units = sorted(set(units))[:400]
+    return 200, {"ok": True, "units": units}
 
 
 # ---------- 遥测 / 更新拦截 ----------
@@ -640,10 +756,11 @@ def write_hosts(ctx):
     while base and base[-1].strip() == "":
         base.pop()
     entries = []
-    for g, meta in GUARD_GROUPS.items():
-        if ctx.state["guard"].get(g):
-            for d in meta["domains"]:
-                entries.append("0.0.0.0 %s" % d)
+    if guard_mode_of(ctx) != "off":
+        for g, meta in GUARD_GROUPS.items():
+            if ctx.state["guard"].get(g):
+                for d in meta["domains"]:
+                    entries.append("0.0.0.0 %s" % d)
     new = "\n".join(base) + "\n"
     if entries:
         new += "\n%s\n%s\n%s\n" % (MARK_BEGIN, "\n".join(entries), MARK_END)
@@ -671,18 +788,36 @@ def _timer_state(t):
     return {"enabled": out.strip() or "unknown", "active": out2.strip() or "unknown"}
 
 
+def guard_mode_of(ctx):
+    """当前拦截模式；旧版 state 没有 mode 字段时按现有开关/hosts 区块迁移为 hosts 或 off。"""
+    g = ctx.state.get("guard") or {}
+    m = g.get("mode")
+    if m in GUARD_MODES:
+        return m
+    if any(g.get(k) for k in GUARD_GROUPS) or read_hosts_block():
+        return "hosts"
+    return "off"
+
+
 def apply_guard(ctx, want=None, actor="ui"):
+    guard = ctx.state.setdefault("guard", {})
     if isinstance(want, dict):
+        m = str(want.get("mode") or "").strip().lower()
+        if m in GUARD_MODES:
+            guard["mode"] = m
         for g in GUARD_GROUPS:
             if g in want:
-                ctx.state["guard"][g] = bool(want[g])
+                guard[g] = bool(want[g])
         # 记录拦截前的 timer 原始状态（仅记录一次，直到恢复为空）
-        if ctx.state.get("timers_original") is None and ctx.state["guard"].get("update"):
+        if ctx.state.get("timers_original") is None and guard_mode_of(ctx) != "off" and guard.get("update"):
             ctx.state["timers_original"] = {t: _timer_state(t)["enabled"] for t in APT_TIMERS}
-    entries = write_hosts(ctx)
+    mode = guard_mode_of(ctx)
+    write_hosts(ctx)
     write_firewall_plan(ctx)
-    # apt 定时器
-    if ctx.state["guard"].get("update"):
+    fw = apply_firewall(ctx)
+    guard["firewall_error"] = fw.get("error", "")
+    # apt 定时器：仅拦截生效（非 off）且开启 update 分组时暂停
+    if mode != "off" and guard.get("update"):
         sctl("disable", "--now", *APT_TIMERS)
     else:
         orig = ctx.state.get("timers_original") or {}
@@ -691,9 +826,9 @@ def apply_guard(ctx, want=None, actor="ui"):
                 sctl("enable", "--now", t)
     # 尝试刷新解析缓存（fnOS 默认无本地缓存，失败忽略）
     run(["resolvectl", "flush-caches"], timeout=5)
-    ctx.state["guard"]["applied_at"] = now_str()
+    guard["applied_at"] = now_str()
     ctx.save()
-    ctx.add_history("guard", json.dumps({k: ctx.state["guard"].get(k) for k in GUARD_GROUPS}, ensure_ascii=False), actor)
+    ctx.add_history("guard", json.dumps({"mode": mode, **{k: guard.get(k) for k in GUARD_GROUPS}}, ensure_ascii=False), actor)
     return guard_status(ctx)
 
 
@@ -721,11 +856,23 @@ def external_conns(limit=12):
     return [{"dst": k.split(":")[0], "port": k.split(":")[1], "conns": v} for k, v in items]
 
 
+def _nft(args, timeout=10):
+    return run(["nft"] + args, timeout=timeout)
+
+
+def firewall_table_exists():
+    rc, out, err = _nft(["list", "table"] + GUARD_FIREWALL_TABLE.split(), timeout=8)
+    return rc == 0
+
+
 def guard_firewall_plan(ctx):
-    """生成各分组的防火墙（nftables）规则文本，作为预留数据；当前不下发到内核。"""
+    """按已开启分组生成 nftables 规则文本；firewall 模式实际下发，hosts 模式仅落盘预览。"""
+    guard = ctx.state.get("guard") or {}
     body = []
     rules = []
     for key, meta in GUARD_GROUPS.items():
+        if not guard.get(key):
+            continue
         v4 = meta.get("ips") or []
         v6 = meta.get("ips6") or []
         if v4:
@@ -739,18 +886,20 @@ def guard_firewall_plan(ctx):
         script = "table %s {\n%s\n}\n" % (GUARD_FIREWALL_TABLE, "\n".join(body))
     else:
         script = ""
+    mode = guard_mode_of(ctx)
     return {
         "engine": "nftables",
         "table": GUARD_FIREWALL_TABLE,
-        "applied": GUARD_FIREWALL_APPLIED,
-        "reserved": True,
+        "mode_active": mode == "firewall",
+        "applied": (mode == "firewall" and bool(script) and firewall_table_exists()),
         "plan_file": os.path.join(ctx.data_dir, "guard-firewall.nft"),
         "script": script,
+        "error": guard.get("firewall_error", ""),
     }
 
 
 def write_firewall_plan(ctx):
-    """把预留的防火墙规则写到数据目录，仅落盘不加载（IP 暂不加入防火墙）。"""
+    """把当前启用分组的 nftables 规则写到数据目录（firewall 模式下再经 nft -f 下发）。"""
     try:
         plan = guard_firewall_plan(ctx)
         with open(plan["plan_file"], "w", encoding="utf-8") as f:
@@ -759,12 +908,28 @@ def write_firewall_plan(ctx):
         pass
 
 
+def apply_firewall(ctx):
+    """按当前模式下发/清理 oxctl_guard 表：仅 firewall 模式加载规则，其余模式删除该表。"""
+    mode = guard_mode_of(ctx)
+    plan = guard_firewall_plan(ctx)
+    _nft(["delete", "table"] + GUARD_FIREWALL_TABLE.split(), timeout=8)
+    if mode != "firewall" or not plan["script"]:
+        return {"applied": False, "error": ""}
+    rc, out, err = _nft(["-f", plan["plan_file"]], timeout=10)
+    if rc != 0:
+        return {"applied": False, "error": (err or out or ("nft rc=%d" % rc)).strip()[-300:]}
+    return {"applied": firewall_table_exists(), "error": ""}
+
+
 def guard_status(ctx):
     g = ctx.state["guard"]
     timers = {}
     for t in APT_TIMERS:
         timers[t] = _timer_state(t)
+    mode = guard_mode_of(ctx)
     return {
+        "mode": mode,
+        "modes": [{"key": m, "label": GUARD_MODE_LABELS[m]} for m in GUARD_MODES],
         "enabled": {k: bool(g.get(k)) for k in GUARD_GROUPS},
         "groups": GUARD_GROUPS,
         "hosts_file": HOSTS_FILE,
@@ -3093,14 +3258,15 @@ def help_payload(ctx):
         "base": "http://127.0.0.1:16767",
         "endpoints": [
             {"method": "GET", "path": "/api/state", "desc": "总览：服务、拦截状态、外联快照"},
-            {"method": "GET", "path": "/api/guard", "desc": "遥测/更新拦截状态"},
-            {"method": "POST", "path": "/api/guard", "desc": "开关拦截，body: {\"telemetry\":true,\"update\":false,\"docker\":false}"},
+            {"method": "GET", "path": "/api/guard", "desc": "系统控制状态：mode（off 禁用/hosts/firewall）、分组（含 scope 受限应用、impact 影响、domains/details、IP）与 hosts/nftables 状态"},
+            {"method": "POST", "path": "/api/guard", "desc": "切换模式或分组开关，body 如 {\"mode\":\"firewall\"} 或 {\"telemetry\":true}；mode: off 禁用 / hosts / firewall（含 Hosts + nftables）"},
             {"method": "POST", "path": "/api/services", "desc": "新建 systemd 服务并启动，body: {\"name\":\"demo\",\"title\":\"演示\",\"exec\":\"/usr/bin/sleep 3600\",\"workdir\":\"/\",\"user\":\"root\",\"restart\":\"on-failure\",\"enabled\":true}"},
             {"method": "POST", "path": "/api/services/{name}/action", "desc": "启停/重启/启用/禁用，body: {\"action\":\"start|stop|restart|enable|disable\"}"},
-            {"method": "GET", "path": "/api/services/{name}/logs?lines=100", "desc": "journalctl 日志"},
+            {"method": "GET", "path": "/api/services/{name}/logs?lines=100", "desc": "journalctl 日志（name 可为托管服务名/unit、已登记单元、注入应用名或 oxapp-* 单元）"},
             {"method": "DELETE", "path": "/api/services/{name}", "desc": "删除 oxctl 创建的服务（停用并移除 unit）"},
             {"method": "POST", "path": "/api/adopt", "desc": "登记已有 systemd 单元显示在面板，body: {\"unit\":\"docker.service\",\"title\":\"Docker\"}"},
             {"method": "DELETE", "path": "/api/adopt/{unit}", "desc": "取消登记（不改动系统单元）"},
+            {"method": "GET", "path": "/api/systemd/units", "desc": "可登记的系统 systemd 服务单元列表（已排除已登记单元与 oxctl 自身）"},
             {"method": "GET", "path": "/api/apps", "desc": "已注入的三方应用列表（不走 fpk）"},
             {"method": "POST", "path": "/api/apps", "desc": "注入三方应用并写入桌面入口，body: {\"name\":\"demo\",\"title\":\"Demo\",\"target\":\"http://127.0.0.1:8080\"}；也可用 static 指定静态目录，exec 自动建 oxapp-<name>.service"},
             {"method": "POST", "path": "/api/apps/{name}/action", "desc": "应用启停：systemd 应用 start|stop|restart|enable|disable；docker 应用 start|stop|restart（docker compose）"},
@@ -3116,7 +3282,7 @@ def help_payload(ctx):
             {"method": "POST", "path": "/api/upgrade", "desc": "从 GitHub main 下载源码覆盖更新 oxctl（保留数据目录；只重启 oxctl 自身，结束后自动核对托管服务），body: {\"mirror\":\"\"}"},
             {"method": "WS", "path": "/websocket?type=main", "desc": "原生 WebSocket 实时通知（同 fnOS 官方协议）：心跳 {\"req\":\"ping\"} -> {\"res\":\"pong\"}；变更推送 {\"notify\":[\"oxctl.state\"]}"},
         ],
-        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | upgrade-check [mirror] | upgrade [mirror] | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
+        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | upgrade-check [mirror] | upgrade [mirror] | guard <group> <on|off> | guard mode <off|hosts|firewall> | logs <name> [lines] | help",
         "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state",
     }
 
@@ -3457,6 +3623,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/upgrade/progress":
                     with ctx.lock:
                         return self._json(200, {"ok": True, "progress": _upgrade_progress_view(ctx)})
+                if path == "/api/systemd/units":
+                    code, res = list_adoptable_units(ctx)
+                    return self._json(code, res)
                 m = re.match(r"^/api/services/([^/]+)/logs$", path)
                 if m:
                     lines = (query.get("lines") or ["80"])[0]
@@ -3500,6 +3669,8 @@ class Handler(BaseHTTPRequestHandler):
                         ctx.save()
                     return self._json(code, res)
                 if path == "/api/guard":
+                    if "mode" in body and str(body.get("mode") or "").strip().lower() not in GUARD_MODES:
+                        return self._json(400, {"ok": False, "error": "mode 仅支持 off / hosts / firewall"})
                     with ctx.lock:
                         res = apply_guard(ctx, body, actor)
                     return self._json(200, {"ok": True, **res})

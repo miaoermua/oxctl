@@ -2,7 +2,7 @@
 
 OxCtl 的「应用注入」不走 fpk / fnpack / 应用中心安装流程，而是**直接写入 appcenter 数据库与官方应用目录布局**，由 `trim_sac` 自动把 `appcenter` 库同步成桌面入口 `trim_sac.entry`，桌面图标以 iframe 微应用方式内嵌打开；访问路由 `/oxapp/<name>/` 由 oxctl 后端分发（静态目录直接读盘，或反向代理到本机上游端口）。
 
-对应前端「应用注入」标签页，或 API `POST /api/apps` 与 `oxctl-cli app-add`。
+对应前端「应用管理」标签页的「注入应用」分组，或 API `POST /api/apps` 与 `oxctl-cli app-add`。
 
 ## 两条访问路径、三种来源组合
 

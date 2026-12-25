@@ -18,8 +18,9 @@
 | 子命令 | HTTP 调用 | 说明 |
 | --- | --- | --- |
 | `state` | `GET /api/state` | 全局总览 |
-| `guard-get` | `GET /api/guard` | 拦截状态 + conntrack 外联快照 |
-| `guard <group> <on\|off>` | `POST /api/guard` | 开关某组拦截 |
+| `guard-get` | `GET /api/guard` | 系统控制状态（模式/分组）+ conntrack 外联快照 |
+| `guard mode <off\|hosts\|firewall>` | `POST /api/guard` | 切换拦截模式（Firewall 含 Hosts） |
+| `guard <group> <on\|off>` | `POST /api/guard` | 开关某组拦截（当前模式为 off 时仅记忆） |
 | `add <name> <exec...> [选项]` | `POST /api/services` | 新建 systemd 服务 |
 | `action <name> [op]` | `POST /api/services/<name>/action` | 服务操作，默认 `restart` |
 | `rm <name>` | `DELETE /api/services/<name>` | 删除托管服务 |
@@ -50,13 +51,21 @@ oxctl-cli state
 ## guard 相关
 
 ```bash
-oxctl-cli guard-get                  # GET /api/guard
-oxctl-cli guard telemetry on         # 开启遥测拦截
+oxctl-cli guard-get                  # GET /api/guard（含 mode、各组 domains、details、scope 作用域、impact 影响）
+oxctl-cli guard mode firewall        # 切到 Firewall：Hosts + nftables（等级最高，包含 Hosts）
+oxctl-cli guard mode hosts           # 切到 Hosts：仅 /etc/hosts 0.0.0.0
+oxctl-cli guard mode off             # 禁用拦截（清空 hosts 区块、删除 nft 表、恢复 apt 定时器）
+oxctl-cli guard telemetry on         # 开启遥测与配置外联拦截（swl/cnf）
+oxctl-cli guard appcenter on         # 拦截应用中心后台轮询（aps.fnnas.com）
+oxctl-cli guard liveupdate on        # 拦截实时更新与热修复（apiv2-liveupdate / hotfix-liveupdate）
+oxctl-cli guard events on            # 拦截事件埋点（event.fnnas.com）
+oxctl-cli guard mediasvc on          # 拦截影视刮削与字幕（mediasvc / subtitle-service）
 oxctl-cli guard update off           # 关闭更新拦截（按记录还原 apt 定时器）
 oxctl-cli guard docker on
 ```
 
-- 分组取值：`telemetry`、`update`、`docker`（见 [api.md](api.md#拦截guard接口)）。
+- 分组取值：`telemetry`、`appcenter`、`liveupdate`、`events`、`mediasvc`、`update`、`docker`（各组域名、逐域名用途 `details`、作用域 `scope`（受限应用）与影响 `impact` 见 [api.md](api.md#系统控制guard接口)）。
+- 模式取值：`off`（禁用）/ `hosts` / `firewall`（包含 hosts，并下发 nftables `table inet oxctl_guard`）。
 - 第二个参数判定为开启的值：`on`、`1`、`true`、`yes`（缺省按 `on` 处理）；其他任意值均为关闭。
 - 不校验分组名：未知分组会被后端忽略（不报错，仅按现有开关重写 hosts）。
 

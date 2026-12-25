@@ -64,7 +64,7 @@ ss -ltnp | grep 16767   # 应只监听 127.0.0.1:16767
 - **nginx 自愈**：`nginx -t` 会按 `ng.conf.zip` 还原 conf.d，包内条目加密、只能追加不能读改，同名取最后一条。新配置必须追加进 zip，否则 nginx 重启后还原，`/oxctl/` 404 或 WS 断。
 - **WebSocket 与官方同协议**：`/oxctl/websocket?type=main`，文本帧 `{"req":"ping"}` → `{"res":"pong"}`，**不是 socket.io**；写操作后广播 `{"notify":["oxctl.state"]}`，前端 120ms 防抖拉 `/api/state`、断线指数退避重连。不要再加轮询或手动刷新。
 - **字体与弹窗对齐原生**：字体栈 `"PingFang SC","SF Pro Text","Helvetica Neue","Helvetica","Arial",sans-serif`；弹窗按 Semi Modal 令牌（遮罩浅色 `rgba(255,255,255,.7)` / 深色 `rgba(0,0,0,.6)`、12px 圆角、1px 边框、24px 内边距、18px/600 标题、36px 按钮）。免责声明只弹一次，localStorage 键 `oxctl_disclaimer_v1`；仪表板「运行权限 · 免责声明」可重开。
-- **guard 拦截**：hosts 只写 `swl.fnnas.com`、`cnf.fnnas.com`（`# >>> oxctl guard begin >>>` 区块，原文备份 `/var/lib/oxctl/hosts.before-oxctl`）。IP 只生成预留 nft 规则文本 `/var/lib/oxctl/guard-firewall.nft`（table `inet oxctl_guard`），**不下发**，`nft list ruleset` 里不应出现。
+- **系统控制（guard）**：模式 `guard.mode` 为 `off`（禁用）/ `hosts` / `firewall`（等级递增，firewall 包含 hosts）。分组定义在 `GUARD_GROUPS`（7 组：`telemetry` swl/cnf、`appcenter` aps、`liveupdate` apiv2-liveupdate/hotfix-liveupdate、`events` event、`mediasvc` mediasvc/subtitle-service、`update` repo/static2、`docker` docker），每组带 `scope`（作用域=受限 fnOS 应用/服务名）、`impact`（影响说明）与 `details` 逐域名用途。`off` 清空 hosts 区块并删除 nft 表；`hosts` 只写 `# >>> oxctl guard begin >>>` 区块；`firewall` 在 hosts 基础上按已开启分组把 IP 写入 `table inet oxctl_guard`（`nft delete table` 后 `nft -f /var/lib/oxctl/guard-firewall.nft`）。前端「系统控制」页用模式下拉（仿 Semi Select）切换，首次切换弹警告“禁用后系统服务无法外联，请谨慎控制”。
 - 端口固定 **16767**（`--tcp` 默认与 `deploy/oxctl.service` 一致）；旧端口 18765 已废弃。
 - `deploy/uninstall.sh` 默认**保留**注入应用 / `oxctl-*` 服务 / 数据目录，终端逐项询问；oxctl 自身始终卸载。
 - 权限：oxctl 以 root 运行（unit 无 `User=`）；`/oxctl/` 经 unix socket 免 token、**未接 fnOS 会话鉴权**；`api.token` 为 `0600 root`，普通用户调 CLI/API 需 sudo。
@@ -73,4 +73,4 @@ ss -ltnp | grep 16767   # 应只监听 127.0.0.1:16767
 
 - 面板是否接 fnOS 鉴权：A 仅管理员 / B 普通用户只读、写操作限管理员 / C 维持现状补文档。
 - `api.token` 是否改 `0640 root:admin`、unix socket 改 `0660 root:www-data`。
-- 拦截 IP 的防火墙规则是否正式 `nft` 下发（当前仅预留）。
+- Firewall 模式的 IP 集合需随 CDN 轮换（如 `static2.fnnas.com`）重新采集。

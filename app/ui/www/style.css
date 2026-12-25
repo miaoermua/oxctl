@@ -176,6 +176,17 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .toolbar .grow{flex:1}
 .toolbar .tip{font-size:14px;line-height:20px;color:var(--text2)}
 
+/* 应用管理：列表分组标题 */
+.group-head{display:flex;align-items:center;gap:8px;margin:22px 2px 10px}
+.group-head h2{margin:0;font-size:16px;font-weight:600;line-height:22px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.group-head > .tag{margin-left:auto}
+
+/* 仿 Semi Select（飞牛原生 .semi-select：36px 高 / 6px 圆角 / 1px 边框，原生 select 去默认箭头） */
+.sel{position:relative;display:inline-flex;width:100%}
+.sel select{appearance:none;-webkit-appearance:none;-moz-appearance:none;padding-right:34px;cursor:pointer}
+.sel::after{content:"";position:absolute;right:14px;top:50%;width:7px;height:7px;border-right:1.5px solid var(--text2);border-bottom:1.5px solid var(--text2);transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.gimpact{margin-top:6px;color:var(--text2);font-size:13px;line-height:20px}
+
 /* 表单：对齐 .semi-form-field-label 与 .semi-input-wrapper-default */
 .form-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -235,7 +246,11 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .guard-item .ginfo{flex:1;min-width:0}
 .guard-item .gt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;line-height:20px}
 .guard-item .gd{color:var(--text2);font-size:14px;line-height:20px;margin-top:4px}
-.guard-item .gdomains{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.guard-item .gdetails{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.guard-item .gdetail{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.guard-item .gdn{font-size:13px;line-height:20px;color:var(--text2);word-break:break-word}
+.guard-item .gscope{margin-top:8px;padding:8px 10px;border-radius:var(--radius-s);background:var(--fill0);font-size:13px;line-height:19px;color:var(--text2);word-break:break-word}
+.guard-item .gsk{display:inline-block;margin-right:6px;padding:0 6px;border-radius:4px;background:var(--fill2);color:var(--text1);font-size:12px;line-height:18px;font-weight:600}
 .switch{position:relative;display:inline-block;width:42px;height:24px;flex:0 0 auto;cursor:pointer;margin-top:2px}
 .switch input{position:absolute;opacity:0;width:0;height:0}
 .switch .tr{

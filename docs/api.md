@@ -66,12 +66,13 @@
 | GET | `/api/health` | 否 | 健康检查 |
 | GET | `/api/help` | 否 | 接口/CLI 自描述 |
 | GET | `/api/state` | 是 | 全局总览 |
-| GET | `/api/services/{name}/logs?lines=80` | 是 | 服务 journalctl 日志 |
+| GET | `/api/services/{name}/logs?lines=80` | 是 | 服务 / 注入应用的 journalctl 日志 |
 | POST | `/api/services` | 是 | 新建 systemd 服务并启动 |
 | POST | `/api/services/{name}/action` | 是 | 服务启停/重启/启用/禁用/重载 |
 | DELETE | `/api/services/{name}` | 是 | 删除 oxctl 托管服务 |
 | POST | `/api/adopt` | 是 | 登记已有 systemd 单元 |
 | DELETE | `/api/adopt/{unit}` | 是 | 取消登记 |
+| GET | `/api/systemd/units` | 是 | 可登记的系统 systemd 服务单元列表 |
 | GET | `/api/apps` | 是 | 已注入应用列表 |
 | POST | `/api/apps` | 是 | 注入/更新三方应用 |
 | POST | `/api/apps/{name}/action` | 是 | 应用关联单元的启停操作 |
@@ -85,9 +86,9 @@
 | GET | `/api/upgrade/progress` | 是 | 自更新实时进度（下载字节 / 停滞秒数） |
 | POST | `/api/update/check` | 是 | 检查 GitHub `main` 最新版本/提交（可选 `mirror` 加速前缀） |
 | POST | `/api/upgrade` | 是 | 从 GitHub `main` 覆盖更新 oxctl |
-| GET | `/api/guard` | 是 | 遥测/更新拦截状态 |
-| POST | `/api/guard` | 是 | 设置拦截开关并应用 |
-| POST | `/api/guard/apply` | 是 | 按当前开关重新应用（不修改开关） |
+| GET | `/api/guard` | 是 | 系统控制状态（模式 + 分组） |
+| POST | `/api/guard` | 是 | 切换模式（off/hosts/firewall）或分组开关并应用 |
+| POST | `/api/guard/apply` | 是 | 按当前模式/开关重新应用（不修改设置） |
 | WS | `/websocket?type=main` | 是* | 原生 WebSocket 实时通知 |
 
 \* 经 nginx unix socket 访问时免 token；TCP 直连需 `?token=`（浏览器）或认证请求头。
@@ -283,7 +284,7 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 - `lines` 会被夹紧到 `5–500`，非数字按 80 处理。
 - 执行 `journalctl -u <unit> -n <lines> --no-pager -o short-iso`（超时 15 秒），输出截取末尾最多 30000 字符。
 - 响应：`200 {"ok": true, "unit": "...", "lines": 100, "log": "..."}`；无日志时 `log` 为 `"(暂无日志)"`。
-- `{name}` 同样支持 name / unit 名。未找到返回 404。
+- `{name}` 支持托管服务 name / unit 名、已登记单元，以及注入应用 name 或 `oxapp-*` 单元（即应用日志）。未找到返回 404。
 
 ### DELETE `/api/services/{name}` — 删除服务
 
@@ -317,6 +318,13 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 
 - `{unit}` 缺 `.service` 自动补全；未登记返回 404；成功返回 `200 {"ok": true, "unit": "docker.service"}`，写入历史 `unadopt`。
 - 只删除登记记录，**不会**改动系统单元。
+
+### GET `/api/systemd/units` — 可登记的 systemd 单元
+
+- 执行 `systemctl list-unit-files --type=service --no-legend --no-pager`（失败时回退 `list-units --type=service --all`），取每个单元名，仅保留 `.service`。
+- 排除已在 `services` / `adopted` / `apps`（关联 unit）中的单元，以及 `oxctl.service`；排序去重，最多返回 400 个。
+- 响应：`200 {"ok": true, "units": ["docker.service", "ssh.service", ...]}`；`systemctl` 不可用时 `units` 为空数组并带 `error` 字段（仍为 200）。
+- 供前端「登记已有服务」下拉选择，不修改任何单元。
 
 ---
 
@@ -524,17 +532,31 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 - 500：`systemd-run` 启动失败
 - 502：下载 / 解压 / 校验失败
 
-## 拦截（guard）接口
+## 系统控制（guard）接口
 
-通过 `/etc/hosts` 将域名指向 `0.0.0.0` 实现拦截，分组定义在 `oxctl.py` 的 `GUARD_GROUPS`。每个分组同时记录各域名实测解析出的 IP（`ips` 为 IPv4、`ips6` 为 IPv6、`ips_extra` 为 conntrack 观测到但归属未确认的地址），作为防火墙（nftables）规则预留数据：
+外联拦截分三个模式（`guard.mode`，等级递增）：
 
-| 分组 | 名称 | 域名（hosts） | 预留 IP（防火墙，暂未下发） | 默认 | 附加行为 |
-| --- | --- | --- | --- | --- | --- |
-| `telemetry` | 遥测与配置外联 | `swl.fnnas.com`、`cnf.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196`、`120.79.144.119`、`119.23.67.10`（另 `112.74.35.103` 未确认） | 关 | — |
-| `update` | 系统更新源 | `repo.fnnas.com`、`static2.fnnas.com` | `118.212.232.41`、`112.90.45.172`、`112.90.45.175`；IPv6 `2408:874c:0:12::76d4:e829`、`2408:8756:e2ff:201:8000:0:b00:80`、`2408:8756:e2ff:201:8000:0:b00:89` | 关 | 同时 `systemctl disable --now apt-daily.timer apt-daily-upgrade.timer` |
-| `docker` | Docker 官方镜像源 | `docker.fnnas.com` | `171.15.36.24` | 关 | 启用后无法从官方源拉取镜像 |
+| 模式 | 行为 |
+| --- | --- |
+| `off`（禁用） | 不拦截：清空 hosts 区块、删除 `table inet oxctl_guard`、恢复 apt 定时器；分组开关仅保留为下次启用的记忆 |
+| `hosts`（Hosts） | 按已开启分组把域名写入 `/etc/hosts` → `0.0.0.0`，不加载 nftables |
+| `firewall`（Firewall） | **包含 Hosts**，并叠加 nftables：把已开启分组的 IP 写入 `table inet oxctl_guard`（output 链按 `ip daddr @<组>_v4` / `ip6 daddr @<组>_v6` `counter drop`） |
 
-> 防火墙规则目前只生成并写入数据目录 `guard-firewall.nft`（`firewall.applied: false`），不会调用 `nft`。域名拦截仍以 `/etc/hosts` 为准；CDN 域名（`static2.fnnas.com`）的 IP 会轮换，正式启用 IP 规则前需重新采集。
+分组定义在 `oxctl.py` 的 `GUARD_GROUPS`。每个分组包含 `label`、`desc`、**`scope`（作用域：该组被拦截时对应受限的 fnOS 应用/服务，如 `trim_app_center`、`updatemgr`）**、**`impact`（对功能的影响说明）**、`domains`、**`details`（逐域名用途，`域名 → 说明`）**，以及 `ips`（IPv4）、`ips6`（IPv6）、`ips_extra`（conntrack 观测到但归属未确认）作为 nftables 规则元素。旧版 `state.json` 无 `mode` 字段时按现有开关/hosts 区块迁移：有任一组开启或 hosts 有条目 → `hosts`，否则 `off`。
+
+| 分组 | 名称 | 作用域（受限应用/服务） | 域名（Hosts） | IP（Firewall 下发） | 默认 | 影响 | 附加行为 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `telemetry` | 遥测与配置外联 | `trim_license`、`trim_sac`、`ai_manager` | `swl.fnnas.com`、`cnf.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196`、`120.79.144.119`、`119.23.67.10`（`112.74.35.103` 未确认） | 关 | 只停在线校验与配置拉取（`trim_license` 软授权校验、`trim_sac` 配置/心跳、`ai_manager` nvidia 白名单）；已生效的授权、策略与 AI 运行时白名单继续本地生效，只是不再跟随云端更新 | — |
+| `appcenter` | 应用中心轮询 | `trim_app_center` | `aps.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196` | 关 | 仅应用中心后台轮询（实测每 5.1 秒一次短 TLS 连接）；已安装应用、桌面入口与其他服务不受影响，在线列表/备份还原任务领取可能延迟 | — |
+| `liveupdate` | 实时更新与热修复 | `updatemgr`（liveupdate） | `apiv2-liveupdate.fnnas.com`、`hotfix-liveupdate.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196`、`47.106.162.249`、`47.106.10.160`、`47.106.134.244` | 关 | 仅实时更新检查、上报与热修复包下载；不影响系统更新源与已安装版本 | — |
+| `events` | 事件埋点 | `trim_sac`、`trim_app_center`、`trim_license`、`updatemgr`、`resmon_service` | `event.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196` | 关 | 仅云端事件统计；只上报数据，本机功能与资源监控页面不受影响 | — |
+| `mediasvc` | 影视刮削与字幕 | `trim_app_center`（按需触发） | `mediasvc.fnnas.com`、`subtitle-service.fnnas.com` | `39.108.138.95`、`47.106.94.205`、`47.113.120.89`、`119.23.47.110`、`120.77.175.196` | 关 | 仅影视刮削（海报/元数据）与在线字幕搜索下载；不影响播放、本地文件与已刮削数据 | — |
+| `update` | 系统更新源 | `updatemgr`、`apt` 每日定时器 | `repo.fnnas.com`、`static2.fnnas.com` | `118.212.232.41`、`112.90.45.172`、`112.90.45.175`；IPv6 `2408:874c:0:12::76d4:e829`、`2408:8756:e2ff:201:8000:0:b00:80`、`2408:8756:e2ff:201:8000:0:b00:89` | 关 | 停止系统更新检查与更新包下载；不影响已安装版本、应用与当前运行服务 | 拦截生效时 `disable --now` 两个 apt 定时器 |
+| `docker` | Docker 官方镜像源 | `dockermgr` | `docker.fnnas.com` | `171.15.36.24` | 关 | 仅内置 Docker 官方镜像加速域名；不影响已拉取本地镜像与运行中容器 | — |
+
+> 前 5 组（`telemetry`、`appcenter`、`liveupdate`、`events`、`mediasvc`）来自 2026-12-25 对 NAS 侧外联的实测与飞牛二进制字符串审计：临时关闭 telemetry 拦截后抓 8 分钟，实际出现的是 `aps.fnnas.com`（`trim_app_center` 每 5.1 秒一次，94 次）与 `apiv2-liveupdate.fnnas.com`（`updatemgr` 1 次）；`aps.fnnas.com` 在恢复拦截后的 90 秒对照抓包中仍然每 5 秒出现，说明它此前未被任何拦截覆盖。`event.fnnas.com`、`mediasvc.fnnas.com`、`subtitle-service.fnnas.com`、`hotfix-liveupdate.fnnas.com`、`swl.fnnas.com`、`cnf.fnnas.com` 在该窗口内未触发，来源为各进程二进制内嵌域名。
+>
+> CDN 域名（`static2.fnnas.com`）的 IP 会轮换，Firewall 模式实际丢包以 `ips` 元素为准，启用前可重新采集。
 
 ### GET `/api/guard`
 
@@ -543,11 +565,19 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 ```json
 {
   "ok": true,
-  "enabled": {"telemetry": false, "update": false, "docker": false},
+  "mode": "off",
+  "modes": [{"key": "off", "label": "禁用"}, {"key": "hosts", "label": "Hosts"}, {"key": "firewall", "label": "Firewall"}],
+  "enabled": {"telemetry": false, "appcenter": false, "liveupdate": false, "events": false, "mediasvc": false, "update": false, "docker": false},
   "groups": {
     "telemetry": {
       "label": "遥测与配置外联", "desc": "...",
+      "scope": "trim_license（swl 软授权）、trim_sac（cnf 配置/心跳）、ai_manager（nvidia 白名单）",
+      "impact": "只停在线校验与配置拉取；已生效的授权、策略与 AI 运行时白名单继续在本地生效，不会立即失效，只是不再跟随云端更新。",
       "domains": ["swl.fnnas.com", "cnf.fnnas.com"],
+      "details": {
+        "swl.fnnas.com": "trim_license 软授权校验（/api/v2/license/check）",
+        "cnf.fnnas.com": "trim_sac 安全配置/心跳下发；ai_manager 拉取 nvidia runtime 白名单（/api/v2/vals?keys=ai-manager）"
+      },
       "ips": ["39.108.138.95", "..."], "ips6": [], "ips_extra": ["112.74.35.103"],
       "default": false
     }
@@ -556,8 +586,8 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   "hosts_block": ["0.0.0.0 swl.fnnas.com"],
   "hosts_backup": "/var/lib/oxctl/hosts.before-oxctl",
   "firewall": {
-    "engine": "nftables", "table": "inet oxctl_guard",
-    "applied": false, "reserved": true,
+    "engine": "nftables", "table": "inet oxctl_guard", "mode_active": false,
+    "applied": false, "error": "",
     "plan_file": "/var/lib/oxctl/guard-firewall.nft",
     "script": "table inet oxctl_guard { ... }"
   },
@@ -570,29 +600,33 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 }
 ```
 
+- `mode`：当前拦截模式；`modes` 为可选值及显示名。
+- `firewall.applied`：仅 `mode=firewall`、`script` 非空且 `nft list table inet oxctl_guard` 成功时为 true；`script` 只包含已开启分组；`error` 为最近一次下发失败原因（hosts 模式下失败也照常写入 hosts）。
 - `hosts_block`：`/etc/hosts` 中 `# >>> oxctl guard begin >>>` 与 `# <<< oxctl guard end <<<` 之间的条目。
 - `external_conns`：只读解析 `/proc/net/nf_conntrack`，汇总非内网目的地（排除 `10.*`、`127.*`、`172.16–31.*`、`192.168.*`、`224.*`、`239.*`、`255.*`、`0.0.0.0`、`169.254.*`）的 `dst:port` 连接数，取前 12 条；文件不可读时为空数组。
 
 ### POST `/api/guard`
 
-请求体为开关对象，**只更新 body 中出现的分组键**，未出现的保持原值：
+请求体可含模式与分组开关，**只更新 body 中出现的键**，未出现的保持原值：
 
 ```json
-{"telemetry": true}
+{"mode": "firewall"}
 ```
 
-- 也可一次设置多个：`{"telemetry": true, "update": true, "docker": false}`。
+- 也可一次设置多个：`{"mode": "hosts", "telemetry": true, "appcenter": true, "update": true, "docker": false}`；未知分组键忽略。
+- `mode` 仅支持 `off` / `hosts` / `firewall`，非法返回 `400 {"ok": false, "error": "mode 仅支持 off / hosts / firewall"}`。
 - 行为：
-  1. 首次开启 `update` 时，把两个 apt 定时器的原始 `is-enabled` 状态记入 `state.json` 的 `timers_original`。
-  2. 重写 `/etc/hosts`：去掉旧 oxctl 区块，按已开启分组的域名追加新区块（无条目时不留标记）；写入前备份原始 hosts 到 `<data>/hosts.before-oxctl`（仅当备份不存在且原 hosts 无 oxctl 标记）；通过 `/etc/.hosts.oxctl.tmp` 原子替换，权限 0644。
-  3. 开启 `update`：`disable --now` 两个 apt 定时器；关闭 `update`：对原先 `enabled` 的定时器执行 `enable --now`。
-  4. 尝试 `resolvectl flush-caches`（超时 5 秒，失败忽略）。
-  5. `guard.applied_at` 记录应用时间，写入历史 `guard`。
+  1. 首次在非 `off` 模式且开启 `update` 时，把两个 apt 定时器的原始 `is-enabled` 状态记入 `state.json` 的 `timers_original`。
+  2. 重写 `/etc/hosts`：`mode=off` 时清空 oxctl 区块；`hosts` / `firewall` 按已开启分组的域名追加新区块（无条目时不留标记）；写入前备份原始 hosts 到 `<data>/hosts.before-oxctl`（仅当备份不存在且原 hosts 无 oxctl 标记）；通过 `/etc/.hosts.oxctl.tmp` 原子替换，权限 0644。
+  3. 生成 `guard-firewall.nft`（仅已开启分组的 set 与 output 规则）；`mode=firewall` 时先 `nft delete table inet oxctl_guard`，再 `nft -f guard-firewall.nft`；其他模式只删除该表以清理旧规则。失败原因记入 `firewall.error`，hosts 仍生效。
+  4. 拦截生效（非 `off`）且开启 `update`：`disable --now` 两个 apt 定时器；否则对 `timers_original` 中原本 `enabled` 的定时器执行 `enable --now`。
+  5. 尝试 `resolvectl flush-caches`（超时 5 秒，失败忽略）。
+  6. `guard.applied_at` 记录应用时间，写入历史 `guard`（detail 含 `mode` 与各组开关）。
 - 响应：`200 {"ok": true, ...guard 状态对象}`（即同 GET 返回结构）。
 
 ### POST `/api/guard/apply`
 
-不修改开关，按当前开关重新应用 hosts / 定时器（用于手工修复 hosts 被覆盖等场景）。请求体可为空 `{}`。响应同上。
+不修改模式与开关，按当前模式/开关重新应用 hosts、nftables 与 apt 定时器（用于手工修复 hosts 被覆盖等场景）。请求体可为空 `{}`。响应同上。
 
 ---
 
