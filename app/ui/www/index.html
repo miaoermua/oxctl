@@ -47,6 +47,12 @@
     </header>
 
     <div class="content">
+      <div class="empty-ill load-failed" id="load-failed" style="display:none">
+        <img class="ill ill-light" src="/assets/LoadFailedLight-F_oHW3fw-F_oHW3fw.png" alt="" width="150" height="150">
+        <img class="ill ill-dark" src="/assets/LoadFailedDark-CQkqR8cb-CQkqR8cb.png" alt="" width="150" height="150">
+        <div class="empty-text"><b>加载失败</b><span id="load-failed-msg">无法连接 oxctl 服务</span></div>
+        <button class="btn primary" id="btn-load-retry">重试</button>
+      </div>
       <div class="card flat" id="tok">
         <h2>需要访问令牌</h2>
         <p class="hint">当前为直连模式（非fnOS统一网关）。令牌保存在数据目录 <code>api.token</code>（默认 <code>/var/lib/oxctl/api.token</code>）；从桌面图标打开时无需令牌。</p>
@@ -104,7 +110,6 @@
         <div class="stats">
           <div class="stat"><div class="k">服务总数</div><div class="v" id="st-total">0</div><div class="d" id="st-total-d">—</div></div>
           <div class="stat"><div class="k">运行中</div><div class="v" id="st-running">0</div><div class="d" id="st-running-d">—</div></div>
-          <div class="stat"><div class="k">已拦截域名</div><div class="v" id="st-domain">0</div><div class="d" id="st-domain-d">—</div></div>
         </div>
 
         <div class="toolbar">
@@ -198,8 +203,8 @@
         <div class="card flat">
           <h2>外联拦截模式 <span class="tag primary" id="guard-mode-tag">禁用</span></h2>
           <p class="hint">按等级控制 fnOS 系统服务外联：<b>禁用</b> 不拦截；<b>Hosts</b> 用 <code>/etc/hosts</code> 把所选分组域名指向 <code>0.0.0.0</code>；<b>Firewall</b> 在 Hosts 基础上叠加 nftables 按 IP 丢包（等级最高，包含 Hosts）。</p>
-          <div class="form-grid">
-            <div class="field col-4">
+          <div class="mode-row">
+            <div class="field mode-pick">
               <label>拦截模式</label>
               <div class="sel">
                 <select id="guard-mode">
@@ -209,6 +214,11 @@
                 </select>
               </div>
             </div>
+            <div class="mode-ops">
+              <button class="btn" id="btn-guard-apply">重新应用规则</button>
+              <button class="btn danger" id="btn-guard-clear">全部关闭并还原</button>
+              <span class="muted mode-tip">修改立即生效，无需重启</span>
+            </div>
           </div>
           <div class="tpl-note" id="guard-mode-note" style="margin-top:10px"></div>
         </div>
@@ -217,17 +227,13 @@
           <h2>拦截分组 <span class="tag" id="guard-active-tag">—</span></h2>
           <p class="hint">每个分组列出作用域（被限制的 fnOS 应用/服务）、影响说明与逐域名用途；开关立即生效并写入当前模式对应的规则。</p>
           <div class="guard-list" id="guard-cards"></div>
-          <div class="form-actions">
-            <button class="btn" id="btn-guard-apply">重新应用规则</button>
-            <button class="btn danger" id="btn-guard-clear">全部关闭并还原</button>
-            <span class="muted" style="font-size:14px">修改立即生效，无需重启</span>
-          </div>
         </div>
 
         <div class="card">
           <h2>当前拦截状态</h2>
           <div class="kv">
             <div class="item"><div class="k">当前模式</div><div class="v small" id="st-mode">—</div></div>
+            <div class="item"><div class="k">已拦截域名</div><div class="v small" id="st-domain">—</div></div>
             <div class="item"><div class="k">/etc/hosts 拦截条目</div><div class="v small" id="st-hosts">—</div></div>
             <div class="item"><div class="k">nftables（table inet oxctl_guard）</div><div class="v small" id="st-fw">—</div></div>
             <div class="item"><div class="k">apt 每日定时器</div><div class="v small" id="st-timers">—</div></div>

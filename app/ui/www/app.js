@@ -93,6 +93,19 @@
     }, ms || 3200);
   }
   function showErr(e) { toast(String((e && e.message) || e), 'err'); }
+  // 空状态 / 异常状态插画：直接引用 fnOS 同源静态资源 /assets/（不打包进仓库）
+  // 注意：文件名带内容哈希，fnOS 前端升级后哈希变化时需同步更新此处；浅/深色按 data-theme 切换。
+  var FN_ILL = {
+    nodata: { light: '/assets/NoDataLight-CVVKLaiK-CVVKLaiK.svg', dark: '/assets/NoDataDark-ByuJ4E1m-ByuJ4E1m.svg' },
+    failed: { light: '/assets/LoadFailedLight-F_oHW3fw-F_oHW3fw.png', dark: '/assets/LoadFailedDark-CQkqR8cb-CQkqR8cb.png' }
+  };
+  function emptyIll(kind, html) {
+    var k = kind === 'failed' ? 'failed' : 'nodata';
+    return '<div class="empty empty-ill">' +
+      '<img class="ill ill-light" src="' + FN_ILL[k].light + '" alt="" width="132" height="132">' +
+      '<img class="ill ill-dark" src="' + FN_ILL[k].dark + '" alt="" width="132" height="132">' +
+      '<div class="empty-text">' + html + '</div></div>';
+  }
 
   async function api(path, opt) {
     opt = opt || {};
@@ -183,15 +196,17 @@
     $('st-total-d').textContent = '应用 ' + apps.length + ' · 服务 ' + managed + ' · 系统 ' + adopted;
     $('st-running').textContent = running;
     $('st-running-d').textContent = !total ? '暂无托管项目' : (running === total ? '全部运行中' : (total - running) + ' 个未运行');
-    $('st-domain').textContent = domainCount;
-    $('st-domain-d').textContent = mode === 'off' ? '当前未启用拦截' : (GUARD_MODE_LABELS[mode] + ' · ' + (guardOn ? guardOn + ' 组拦截' : '未选分组'));
+    if ($('st-domain')) {
+      $('st-domain').textContent = mode === 'off' ? '0（当前未启用拦截）'
+        : (domainCount + ' 个（' + GUARD_MODE_LABELS[mode] + ' · ' + (guardOn ? guardOn + ' 组拦截' : '未选分组') + '）');
+    }
   }
 
   function renderServices() {
     var s = S.state, el = $('svc-list');
     if ($('svc-count')) $('svc-count').textContent = s.services.length;
     if (!s.services.length) {
-      el.innerHTML = '<div class="empty">还没有服务。点上方「添加服务」创建 oxctl 托管的 systemd 单元，或「登记已有服务」接入系统已有单元。</div>';
+      el.innerHTML = emptyIll('nodata', '还没有服务。点上方「添加服务」创建 oxctl 托管的 systemd 单元，或「登记已有服务」接入系统已有单元。');
       return;
     }
     el.innerHTML = s.services.map(function (v) {
@@ -247,7 +262,7 @@
     var apps = s.apps || [];
     if ($('app-count')) $('app-count').textContent = apps.length;
     if (!apps.length) {
-      el.innerHTML = '<div class="empty">还没有注入应用。点上方「注入应用」把三方应用写入桌面入口与 /oxapp/ 路由。</div>';
+      el.innerHTML = emptyIll('nodata', '还没有注入应用。点上方「注入应用」把三方应用写入桌面入口与 /oxapp/ 路由。');
       return;
     }
     el.innerHTML = apps.map(function (a) {
@@ -385,7 +400,7 @@
     if (!el) return;
     var list = (S.state && S.state.templates) || [];
     if (!list.length) {
-      el.innerHTML = '<div class="empty">没有找到应用模板（请确认 <code>/usr/local/oxctl/templates</code> 下存在模板 JSON）</div>';
+      el.innerHTML = emptyIll('nodata', '没有找到应用模板（请确认 <code>/usr/local/oxctl/templates</code> 下存在模板 JSON）');
       $('tpl-checked-at').textContent = '尚未检查上游版本';
       return;
     }
@@ -550,10 +565,15 @@
       S.state = d;
       if (d.app.api_token) { S.token = d.app.api_token; localStorage.setItem('oxctl_token', S.token); }
       $('tok').classList.remove('show');
+      if ($('load-failed')) $('load-failed').style.display = 'none';
       renderAll();
       var uj = (d.update || {}).job || {};
       if (uj.state === 'running' && !S.upgrading) startUpgradePoll();
     } catch (e) {
+      if (!S.state && $('load-failed')) {
+        $('load-failed-msg').textContent = (e && e.message) || '无法连接 oxctl 服务';
+        $('load-failed').style.display = 'flex';
+      }
       if (!quiet) showErr(e);
     }
   }
@@ -906,6 +926,7 @@
     connectWs(true);
   };
   $('tok-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('btn-tok').click(); });
+  $('btn-load-retry').onclick = function () { load(); connectWs(true); };
   // 免责声明交互
   $('disc-ok').onclick = closeDisclaimer;
   $('disc-close').onclick = closeDisclaimer;

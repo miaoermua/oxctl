@@ -162,7 +162,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .divider{height:1px;background:var(--divider);margin:16px 0;border:0}
 
 /* 概览数字卡：16px 标签 / 24px·600·32px 数字 / 12px 说明（原生 text-xs / text-3xl） */
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:20px}
 @media(max-width:980px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:470px){.stats{grid-template-columns:1fr}}
 .stat{background:var(--bg1);border:1px solid var(--card-border);border-radius:var(--radius);padding:8px 16px;min-width:0}
@@ -186,6 +186,16 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .sel select{appearance:none;-webkit-appearance:none;-moz-appearance:none;padding-right:34px;cursor:pointer}
 .sel::after{content:"";position:absolute;right:14px;top:50%;width:7px;height:7px;border-right:1.5px solid var(--text2);border-bottom:1.5px solid var(--text2);transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .gimpact{margin-top:6px;color:var(--text2);font-size:13px;line-height:20px}
+
+/* 外联拦截模式行：下拉与「重新应用 / 全部关闭」并排，窄屏自动换行 */
+.mode-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px}
+.mode-row .mode-pick{flex:1 1 260px;min-width:200px;max-width:440px}
+.mode-row .mode-ops{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;padding-bottom:0}
+.mode-row .mode-tip{font-size:13px;line-height:20px}
+@media(max-width:760px){
+  .mode-row .mode-pick{flex:1 1 100%;max-width:none}
+  .mode-row .mode-ops{margin-left:0;width:100%}
+}
 
 /* 表单：对齐 .semi-form-field-label 与 .semi-input-wrapper-default */
 .form-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
@@ -237,6 +247,23 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
   border:1px dashed var(--border);border-radius:var(--radius);background:var(--bg1);
 }
 .empty code{font-family:var(--mono);font-size:12px;background:var(--fill0);padding:2px 6px;border-radius:4px}
+/* 空状态 / 异常状态插画（浅色、深色随 data-theme 切换，来源：fnOS /usr/trim/www/assets） */
+.empty-ill{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  text-align:center;color:var(--text2);font-size:14px;line-height:20px;
+}
+.empty.empty-ill{padding:26px 16px 28px}
+.empty-ill .ill{display:block;width:132px;height:auto;flex:0 0 auto;user-select:none;pointer-events:none}
+.empty-ill .ill-dark{display:none}
+html[data-theme=dark] .empty-ill .ill-light{display:none}
+html[data-theme=dark] .empty-ill .ill-dark{display:block}
+.empty-ill .empty-text{max-width:460px}
+.empty-ill .empty-text b{display:block;color:var(--text0);font-size:15px;line-height:22px;margin-bottom:2px}
+.load-failed{
+  background:var(--bg1);border:1px solid var(--card-border);border-radius:var(--radius);
+  padding:36px 16px;margin-bottom:20px;gap:10px;
+}
+.load-failed .empty-text span{display:block;word-break:break-word}
 
 /* 拦截开关（Semi Switch） */
 .guard-list{display:flex;flex-direction:column}
