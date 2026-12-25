@@ -294,10 +294,6 @@
     var order = ['telemetry', 'update', 'docker'];
     el.innerHTML = order.map(function (k) {
       var meta = g.groups[k], on = !!g.enabled[k];
-      var fwIps = (meta.ips || []).concat(meta.ips6 || []);
-      var extra = meta.ips_extra || [];
-      var ipChips = fwIps.map(function (ip) { return '<span class="chip">' + esc(ip) + '</span>'; }).join('') +
-        extra.map(function (ip) { return '<span class="chip" title="归属未确认">' + esc(ip) + '</span>'; }).join('');
       return '' +
         '<div class="guard-item">' +
           '<div class="ginfo">' +
@@ -306,10 +302,6 @@
             '</div>' +
             '<div class="gd">' + esc(meta.desc) + '</div>' +
             '<div class="gdomains">' + meta.domains.map(function (d) { return '<span class="chip">' + esc(d) + '</span>'; }).join('') + '</div>' +
-            (ipChips ? '<div class="gfirewall">' +
-              '<div class="gflabel">防火墙预留 <span class="muted">（未下发）</span></div>' +
-              '<div class="gdomains">' + ipChips + '</div>' +
-            '</div>' : '') +
           '</div>' +
           '<label class="switch" title="切换">' +
             '<input type="checkbox" data-guard="' + esc(k) + '"' + (on ? ' checked' : '') + '>' +

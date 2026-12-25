@@ -232,9 +232,6 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .guard-item .gt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;line-height:20px}
 .guard-item .gd{color:var(--text2);font-size:14px;line-height:20px;margin-top:4px}
 .guard-item .gdomains{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.guard-item .gfirewall{margin-top:10px}
-.guard-item .gflabel{font-size:12px;line-height:16px;color:var(--text2);margin-bottom:2px}
-.guard-item .gfirewall .gdomains{margin-top:4px}
 .switch{position:relative;display:inline-block;width:42px;height:24px;flex:0 0 auto;cursor:pointer;margin-top:2px}
 .switch input{position:absolute;opacity:0;width:0;height:0}
 .switch .tr{
