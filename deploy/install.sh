@@ -28,12 +28,18 @@ DB=trim_sac
 
 echo "[1/5] 部署运行文件 -> ${PREFIX}"
 systemctl stop oxctl.service 2>/dev/null || true
-mkdir -p "${PREFIX}/server" "${PREFIX}/www" "${PREFIX}/backup" "${DATA}"
+mkdir -p "${PREFIX}/server" "${PREFIX}/www" "${PREFIX}/backup" "${PREFIX}/templates" "${DATA}"
 install -m 0755 "${SRC}/app/server/oxctl.py" "${PREFIX}/server/oxctl.py"
 install -m 0644 "${SRC}/app/ui/www/index.html" "${PREFIX}/www/index.html"
 install -m 0644 "${SRC}/app/ui/www/app.js" "${PREFIX}/www/app.js"
 install -m 0644 "${SRC}/app/ui/www/style.css" "${PREFIX}/www/style.css"
 install -m 0644 "${SRC}/app/ui/www/icon.png" "${PREFIX}/www/icon.png"
+# 应用模板（一键部署）：保留旧版本模板文件，覆盖同名 JSON，新增的也一并安装
+if [ -d "${SRC}/app/templates" ]; then
+    for f in "${SRC}/app/templates/"*.json; do
+        [ -f "${f}" ] && install -m 0644 "${f}" "${PREFIX}/templates/$(basename "${f}")"
+    done
+fi
 chmod 700 "${DATA}"
 if [ -f "${SRC}/app/ui/www/favicon.ico" ]; then
     install -m 0644 "${SRC}/app/ui/www/favicon.ico" "${PREFIX}/www/favicon.ico"

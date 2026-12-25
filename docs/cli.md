@@ -30,6 +30,11 @@
 | `app-add <name> <title> [target] [选项]` | `POST /api/apps` | 注入/更新三方应用 |
 | `app-action <name> [op]` | `POST /api/apps/<name>/action` | 应用启停操作，默认 `restart` |
 | `app-rm <name>` | `DELETE /api/apps/<name>` | 移除注入应用 |
+| `templates` | `GET /api/templates` | 应用模板列表 |
+| `tpl-check` | `POST /api/templates/check` | 检查模板上游最新版本 |
+| `tpl-install <id> [key=value ...]` | `POST /api/templates/<id>/install` | 按模板部署（超时 900s） |
+| `tpl-update <id>` | `POST /api/templates/<id>/update` | 重新部署并重启（超时 900s） |
+| `tpl-rm <id>` | `DELETE /api/templates/<id>` | 卸载模板应用 |
 | `help`（或无参数 / 未知子命令） | `GET /api/help` | 后端自带帮助，含全部接口说明 |
 
 ## state
@@ -176,6 +181,22 @@ oxctl-cli app-rm svc
 ```
 
 等价 `DELETE /api/apps/svc`：移除桌面入口与 appcenter 记录、清理落盘文件；oxctl 自动创建的 `oxapp-<name>.service` 会一并 `disable --now` 并删除。
+
+## 应用模板相关
+
+```bash
+oxctl-cli templates
+oxctl-cli tpl-check
+oxctl-cli tpl-install easytier-web port=11211 config_port=22020
+oxctl-cli tpl-install tailscale
+oxctl-cli tpl-install peerbanhelper
+oxctl-cli tpl-update easytier-web
+oxctl-cli tpl-rm peerbanhelper
+```
+
+- `tpl-install` 的 `key=value` 会组装为 `{"inputs":{...}}` 请求体；不传则使用模板默认值。
+- `tpl-install` / `tpl-update` 可能下载二进制或拉取 Docker 镜像，curl 超时放宽到 900 秒。
+- 模板与参数说明见 [templates.md](templates.md)。
 
 ## help
 

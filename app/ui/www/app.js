@@ -10,11 +10,13 @@
     logsUnit: null,
     ws: null,
     wsRetry: 0,
-    reloadTimer: null
+    reloadTimer: null,
+    tplCurrent: null
   };
 
   var TAB_META = {
     dashboard: ['仪表板', '本机系统环境与 oxctl 运行状态'],
+    templates: ['应用', '一键部署常用软件为fnOS原生应用，支持检查与更新'],
     services: ['系统服务', '可视化添加与管理自建 systemd 服务，数据全部留在本机'],
     apps: ['应用注入', '不走 fpk / 应用中心，直接把三方应用写入fnOS桌面入口与路由，由 oxctl 托管'],
     guard: ['隐私与更新', '通过 /etc/hosts 与 apt 定时器拦截 fnOS 遥测和系统更新']
@@ -232,9 +234,10 @@
     }
     el.innerHTML = apps.map(function (a) {
       var st = a.status || {}, kind = stKind(st), running = kind === 'running';
+      var life = !!(a.unit || a.docker);
       var ops = [];
       ops.push('<a class="btn sm" href="/oxapp/' + encodeURIComponent(a.name) + '/" target="_blank" rel="noopener">打开</a>');
-      if (a.unit) {
+      if (life) {
         if (running) {
           ops.push('<button class="btn sm" data-app-op="restart" data-key="' + esc(a.name) + '">重启</button>');
           ops.push('<button class="btn sm" data-app-op="stop" data-key="' + esc(a.name) + '">停止</button>');
@@ -243,20 +246,23 @@
         }
       }
       ops.push('<button class="btn sm danger" data-app-del="' + esc(a.name) + '">移除</button>');
-      var dotCls = !a.unit ? 'on' : kind === 'running' ? 'on' : kind === 'failed' ? 'failed' : kind === 'pending' ? 'pending' : 'off';
-      var stTag = !a.unit ? '<span class="tag success">已发布</span>'
+      var dotCls = !life ? 'on' : kind === 'running' ? 'on' : kind === 'failed' ? 'failed' : kind === 'pending' ? 'pending' : 'off';
+      var stTag = !life ? '<span class="tag success">已发布</span>'
         : kind === 'running' ? '<span class="tag success">运行中</span>'
         : kind === 'failed' ? '<span class="tag danger">failed</span>'
-        : '<span class="tag">' + esc(stLabel(st)) + '</span>';
+        : kind === 'missing' ? '<span class="tag danger">目录缺失</span>'
+        : '<span class="tag">' + (a.docker ? '已停止' : esc(stLabel(st))) + '</span>';
+      var chip = a.docker ? ('compose / ' + esc(a.docker.project)) : ('appcenter / ' + esc(a.name));
       return '' +
         '<div class="svc">' +
           '<span class="sdot ' + dotCls + '"></span>' +
           '<div class="main">' +
             '<div class="head">' +
               '<span class="title">' + esc(a.title) + '</span>' +
-              '<span class="chip">appcenter / ' + esc(a.name) + '</span>' +
+              '<span class="chip">' + chip + '</span>' +
               stTag +
-              (a.unit ? '<span class="tag primary">' + esc(a.unit) + '</span>' : '<span class="tag">无单元</span>') +
+              (a.unit ? '<span class="tag primary">' + esc(a.unit) + '</span>'
+                : a.docker ? '<span class="tag primary">Docker Compose</span>' : '<span class="tag">无单元</span>') +
             '</div>' +
             (a.desc ? '<div class="desc">' + esc(a.desc) + '</div>' : '') +
             '<div class="meta">' +
@@ -264,6 +270,7 @@
               (a.static ? '<span>静态目录 <b class="mono">' + esc(a.static) + '</b></span>' : '') +
               (a.target ? '<span>上游 <b class="mono">' + esc(a.target) + '</b></span>' : '') +
               (st.pid ? '<span>PID <b>' + esc(st.pid) + '</b></span>' : '') +
+              (a.docker ? '<span>Compose 文件 <b class="mono">' + esc((a.docker.folder || '') + '/' + (a.docker.config_file || 'docker-compose.yml')) + '</b></span>' : '') +
             '</div>' +
             (a.exec ? '<div class="exec">$ ' + esc(a.exec) + '</div>' : '') +
             (a.entry_source ? '<div class="meta"><span>桌面入口 source=<b class="mono">' + esc(a.entry_source) + '</b> · 已直写 trim_sac.entry（不走 fpk）</span></div>' : '') +
@@ -325,9 +332,84 @@
       : '（当前没有非内网连接）';
   }
 
+  function renderTemplates() {
+    var el = $('tpl-list');
+    if (!el) return;
+    var list = (S.state && S.state.templates) || [];
+    if (!list.length) {
+      el.innerHTML = '<div class="empty">没有找到应用模板（请确认 <code>/usr/local/oxctl/templates</code> 下存在模板 JSON）</div>';
+      $('tpl-checked-at').textContent = '尚未检查上游版本';
+      return;
+    }
+    var checkedAt = '';
+    el.innerHTML = list.map(function (t) {
+      if (t.checked_at && (!checkedAt || t.checked_at > checkedAt)) checkedAt = t.checked_at;
+      var tags = '';
+      if (t.installed) {
+        tags += '<span class="tag success">已部署 v' + esc(t.installed_version) + '</span>';
+        if (t.update_available) tags += '<span class="tag warning">可更新 v' + esc(t.best_version) + '</span>';
+      } else {
+        tags += '<span class="tag">未部署</span>';
+      }
+      if (t.latest) tags += '<span class="tag">上游 v' + esc(t.latest) + '</span>';
+      else if (t.latest_error) tags += '<span class="tag warning" title="' + esc(t.latest_error) + '">检查失败</span>';
+
+      var ops = [];
+      if (!t.installed) {
+        ops.push('<button class="btn sm primary" data-tpl-install="' + esc(t.id) + '">部署</button>');
+      } else {
+        if (t.open_url) ops.push('<a class="btn sm primary" href="' + esc(t.open_url) + '" target="_blank" rel="noopener">打开</a>');
+        if (t.update_available) {
+          ops.push('<button class="btn sm' + (t.open_url ? '' : ' primary') + '" data-tpl-update="' + esc(t.id) + '">更新到 v' + esc(t.best_version) + '</button>');
+        } else {
+          ops.push('<button class="btn sm ghost" data-tpl-update="' + esc(t.id) + '">重新部署</button>');
+        }
+        ops.push('<button class="btn sm danger" data-tpl-rm="' + esc(t.id) + '">卸载</button>');
+      }
+
+      var meta = [];
+      meta.push('<span>模板 <b>v' + esc(t.version) + '</b></span>');
+      if (t.category) meta.push('<span>分类 <b>' + esc(t.category) + '</b></span>');
+      meta.push('<span>方式 <b>' + (t.kind === 'docker' ? 'docker compose' : '二进制 + systemd') + '</b></span>');
+      if (t.installed && t.app_name) meta.push('<span>应用 <b>' + esc(t.app_name) + '</b></span>');
+      if (t.installed && t.kind === 'docker' && t.compose_project) {
+        meta.push('<span>Compose 项目 <b>' + esc(t.compose_project) + '</b>' + (t.dockermgr_registered ? '（已登记 fnOS Docker）' : '（未登记 fnOS Docker）') + '</span>');
+      }
+      if (t.installed && t.inputs_value) {
+        Object.keys(t.inputs_value).forEach(function (k) {
+          meta.push('<span>' + esc(k) + ' <b>' + esc(t.inputs_value[k]) + '</b></span>');
+        });
+      }
+      if (t.checked_at) meta.push('<span>检查于 <b>' + esc(t.checked_at) + '</b></span>');
+      if (t.latest_error) meta.push('<span title="' + esc(t.latest_error) + '">上游检查失败</span>');
+
+      var links = '';
+      if (t.homepage) links += '<a href="' + esc(t.homepage) + '" target="_blank" rel="noopener">项目主页</a>';
+      if (t.docs) links += '<a href="' + esc(t.docs) + '" target="_blank" rel="noopener">部署文档</a>';
+
+      var dotCls = !t.installed ? 'off' : t.update_available ? 'pending' : 'on';
+      return '' +
+        '<div class="svc">' +
+          '<span class="sdot ' + dotCls + '"></span>' +
+          '<div class="main">' +
+            '<div class="head">' +
+              '<span class="title">' + esc(t.title) + '</span>' +
+              '<span class="chip">' + esc(t.id) + '</span>' +
+              tags +
+            '</div>' +
+            (t.desc ? '<div class="desc">' + esc(t.desc) + '</div>' : '') +
+            '<div class="meta">' + meta.join('') + '</div>' +
+            (links ? '<div class="meta">' + links + '</div>' : '') +
+          '</div>' +
+          '<div class="ops">' + ops.join('') + '</div>' +
+        '</div>';
+    }).join('');
+    $('tpl-checked-at').textContent = checkedAt ? ('最近检查：' + checkedAt) : '尚未检查上游版本';
+  }
+
   function renderAll() {
     if (!S.state) return;
-    renderDashboard(); renderHeader(); renderServices(); renderApps(); renderHistory(); renderGuard();
+    renderDashboard(); renderHeader(); renderTemplates(); renderServices(); renderApps(); renderHistory(); renderGuard();
   }
 
   async function load(quiet) {
@@ -438,9 +520,86 @@
     } catch (e) { showErr(e); }
     await load(true);
   }
+  // ---------- 应用模板 ----------
+  function findTpl(id) {
+    var list = (S.state && S.state.templates) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  function openTplModal(id) {
+    var tpl = findTpl(id);
+    if (!tpl) return;
+    S.tplCurrent = tpl;
+    $('tpl-modal-title').textContent = '部署 ' + tpl.title;
+    $('tpl-modal-ver').textContent = 'v' + tpl.version;
+    $('tpl-modal-desc').textContent = tpl.desc || '';
+    var html = '';
+    (tpl.inputs || []).forEach(function (inp) {
+      html += '<div class="field col-12"><label>' + esc(inp.label) + '</label>' +
+        '<input class="mono" data-tpl-input="' + esc(inp.key) + '" value="' + esc(inp.default || '') + '" autocomplete="off" spellcheck="false">' +
+        (inp.help ? '<div class="tpl-note">' + esc(inp.help) + '</div>' : '') + '</div>';
+    });
+    if (!html) html = '<div class="col-12 muted" style="font-size:14px">该模板无需额外参数，直接部署即可。</div>';
+    $('tpl-modal-inputs').innerHTML = html;
+    $('tpl-modal-tip').textContent = '';
+    $('btn-tpl-deploy').disabled = false;
+    $('btn-tpl-deploy').textContent = '部署';
+    $('tpl-modal').classList.add('show');
+  }
+  function closeTplModal() {
+    $('tpl-modal').classList.remove('show');
+    S.tplCurrent = null;
+  }
+  async function doTplDeploy() {
+    var tpl = S.tplCurrent;
+    if (!tpl) return;
+    var inputs = {};
+    document.querySelectorAll('#tpl-modal-inputs [data-tpl-input]').forEach(function (el) {
+      inputs[el.getAttribute('data-tpl-input')] = el.value.trim();
+    });
+    var b = $('btn-tpl-deploy');
+    b.disabled = true;
+    b.innerHTML = '<span class="spin"></span> 正在部署…';
+    $('tpl-modal-tip').textContent = '下载 / 解压或拉取镜像中，可能需要几分钟…';
+    try {
+      var r = await api('api/templates/' + encodeURIComponent(tpl.id) + '/install', { method: 'POST', body: { inputs: inputs } });
+      if (r.warning) toast(r.warning, 'err'); else toast('已部署：' + tpl.title + ' v' + tpl.version, 'ok');
+      closeTplModal();
+    } catch (e) {
+      showErr(e);
+      $('tpl-modal-tip').textContent = String((e && e.message) || e);
+    }
+    b.disabled = false;
+    b.textContent = '部署';
+    await load(true);
+  }
+  async function tplUpdate(id, btn) {
+    var tpl = findTpl(id);
+    if (!tpl) return;
+    var msg = tpl.update_available
+      ? ('更新 ' + tpl.title + ' 到 v' + tpl.best_version + ' ？\n将保留数据目录与当前参数，替换程序文件 / 镜像后重启服务。')
+      : ('重新部署 ' + tpl.title + ' v' + tpl.version + ' ？\n将保留数据目录与当前参数，重新下载 / 拉取并重启服务。');
+    if (!confirm(msg)) return;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 更新中…'; }
+    try {
+      var r = await api('api/templates/' + encodeURIComponent(id) + '/update', { method: 'POST', body: {} });
+      if (r.warning) toast(r.warning, 'err'); else toast('已更新：' + tpl.title + ' → v' + r.to, 'ok');
+    } catch (e) { showErr(e); }
+    await load(true);
+  }
+  async function tplRemove(id) {
+    var tpl = findTpl(id);
+    if (!tpl) return;
+    if (!confirm('卸载 ' + tpl.title + ' ？\n将移除 fnOS 应用入口、systemd 单元、模板文件，并删除数据目录 /vol1/@appdata/' + tpl.name + '（不可恢复）。')) return;
+    try {
+      await api('api/templates/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('已卸载：' + tpl.title, 'ok');
+    } catch (e) { showErr(e); }
+    await load(true);
+  }
   // ---------- 事件 ----------
   document.addEventListener('click', function (ev) {
-    var t = ev.target.closest('[data-tab],[data-svc-op],[data-svc-logs],[data-svc-del],[data-svc-unadopt],[data-app-op],[data-app-del]');
+    var t = ev.target.closest('[data-tab],[data-svc-op],[data-svc-logs],[data-svc-del],[data-svc-unadopt],[data-app-op],[data-app-del],[data-tpl-install],[data-tpl-update],[data-tpl-rm]');
     if (!t) return;
     if (t.dataset.tab) {
       document.querySelectorAll('.nav-item').forEach(function (x) { x.classList.toggle('active', x === t); });
@@ -450,6 +609,9 @@
       if ($('tab-sub')) $('tab-sub').textContent = meta[1];
       return;
     }
+    if (t.dataset.tplInstall) { openTplModal(t.dataset.tplInstall); return; }
+    if (t.dataset.tplUpdate) { tplUpdate(t.dataset.tplUpdate, t); return; }
+    if (t.dataset.tplRm) { tplRemove(t.dataset.tplRm); return; }
     if (t.dataset.appOp) { appOp(t.dataset.key, t.dataset.appOp, t); return; }
     if (t.dataset.appDel) {
       if (!confirm('移除注入应用 ' + t.dataset.appDel + ' ？将删除桌面入口与路由；oxctl 创建的 unit 会一并停止并移除。')) return;
@@ -534,8 +696,25 @@
     if (e.target === $('disc-modal') || e.target.classList.contains('dmodal-wrap') || e.target.classList.contains('dmodal-mask')) closeDisclaimer();
   });
   $('btn-show-disc').onclick = function (e) { if (e) e.preventDefault(); showDisclaimer(); };
+  $('btn-tpl-check').onclick = async function () {
+    var b = this;
+    b.disabled = true;
+    b.innerHTML = '<span class="spin"></span> 检查中…';
+    try {
+      var r = await api('api/templates/check', { method: 'POST', body: {} });
+      toast('已检查 ' + ((r.templates || []).length) + ' 个模板的上游版本', 'ok');
+    } catch (e) { showErr(e); }
+    b.disabled = false;
+    b.textContent = '检查上游版本';
+    await load(true);
+  };
+  $('btn-tpl-deploy').onclick = doTplDeploy;
+  $('btn-tpl-cancel').onclick = closeTplModal;
+  $('tpl-modal').addEventListener('click', function (e) { if (e.target === $('tpl-modal')) closeTplModal(); });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') closeDisclaimer();
+    if (e.key !== 'Escape') return;
+    if ($('tpl-modal').classList.contains('show')) { closeTplModal(); return; }
+    closeDisclaimer();
   });
   // ---------- 实时通道：与 fnOS 官方 /websocket?type=main 同协议 ----------
   function connectWs(force) {

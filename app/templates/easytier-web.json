@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": "easytier-web",
+  "name": "easytier-web",
+  "title": "EasyTier Web 控制台",
+  "desc": "EasyTier 异地组网的自建 Web 控制台（easytier-web-embed）：在浏览器中注册账号、下发配置并管理 EasyTier 节点。",
+  "category": "网络",
+  "order": 1,
+  "homepage": "https://github.com/EasyTier/EasyTier",
+  "docs": "https://www.easytier.top/guide/network/web-console.html",
+  "icon_url": "https://github.com/EasyTier.png?size=256",
+  "version": "2.7.2",
+  "upstream": {
+    "type": "github-release",
+    "repo": "EasyTier/EasyTier",
+    "prefix": "v"
+  },
+  "inputs": [
+    {
+      "key": "port",
+      "label": "Web / API 端口（TCP）",
+      "default": "11211",
+      "type": "port"
+    },
+    {
+      "key": "config_port",
+      "label": "配置下发端口（UDP）",
+      "default": "22020",
+      "type": "port"
+    }
+  ],
+  "open": "http://{{host_ip}}:{{port}}/",
+  "install": {
+    "type": "binary",
+    "fetch": [
+      {
+        "url": "https://github.com/EasyTier/EasyTier/releases/download/v{{version}}/easytier-linux-x86_64-v{{version}}.zip",
+        "as": "release.zip"
+      },
+      {
+        "url": "https://github.com/EasyTier/EasyTier/releases/download/v{{version}}/SHA256SUMS",
+        "as": "SHA256SUMS"
+      }
+    ],
+    "checksum": {
+      "kind": "sha256sums",
+      "file": "SHA256SUMS",
+      "entry": "easytier-linux-x86_64-v{{version}}.zip",
+      "target": "release.zip"
+    },
+    "extract": {
+      "file": "release.zip",
+      "format": "zip",
+      "include": [
+        "easytier-web-embed"
+      ],
+      "dest": "bin"
+    },
+    "exec": "{{app_dir}}/bin/easytier-web-embed --api-server-port {{port}} --api-host http://{{host_ip}}:{{port}} --config-server-port {{config_port}} --config-server-protocol udp --db {{data_dir}}/et.db",
+    "target": "http://127.0.0.1:{{port}}",
+    "workdir": "{{data_dir}}",
+    "restart": "on-failure"
+  }
+}

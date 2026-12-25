@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "id": "tailscale",
+  "name": "tailscale",
+  "title": "Tailscale",
+  "desc": "基于 WireGuard 的零配置异地组网工具（tailscaled + tailscale web 管理界面），通过 fnOS 桌面 /oxapp/tailscale/ 打开管理页面完成登录。",
+  "category": "网络",
+  "order": 2,
+  "homepage": "https://tailscale.com/",
+  "docs": "https://tailscale.com/kb/",
+  "icon_url": "https://github.com/tailscale.png?size=256",
+  "version": "1.106.6",
+  "upstream": {
+    "type": "json",
+    "url": "https://pkgs.tailscale.com/stable/?mode=json",
+    "version_key": "Version"
+  },
+  "inputs": [
+    {
+      "key": "web_port",
+      "label": "Web 管理端口（仅本地监听）",
+      "default": "8088",
+      "type": "port"
+    },
+    {
+      "key": "port",
+      "label": "WireGuard UDP 端口",
+      "default": "41641",
+      "type": "port"
+    },
+    {
+      "key": "origin",
+      "label": "外部访问地址（Origin）",
+      "default": "{{host_ip}}:5666",
+      "type": "text",
+      "help": "经由 fnOS 桌面访问时的站点主机名（默认 主机IP:5666，不含 http:// 前缀）。tailscale web 用它做 POST 来源校验；若通过其他域名或端口访问，请改成实际的主机[:端口]"
+    }
+  ],
+  "open": "http://{{host_ip}}:5666/oxapp/tailscale/",
+  "install": {
+    "type": "binary",
+    "fetch": [
+      {
+        "url": "https://pkgs.tailscale.com/stable/tailscale_{{version}}_amd64.tgz",
+        "as": "release.tgz"
+      },
+      {
+        "url": "https://pkgs.tailscale.com/stable/tailscale_{{version}}_amd64.tgz.sha256",
+        "as": "release.tgz.sha256"
+      }
+    ],
+    "checksum": {
+      "kind": "hex",
+      "file": "release.tgz.sha256",
+      "target": "release.tgz"
+    },
+    "extract": {
+      "file": "release.tgz",
+      "format": "tar.gz",
+      "include": [
+        "tailscaled",
+        "tailscale"
+      ],
+      "dest": "bin"
+    },
+    "files": [
+      {
+        "path": "start.sh",
+        "mode": "0755",
+        "content": "#!/bin/bash\nset -u\nAPP=\"{{app_dir}}\"\nDATA=\"{{data_dir}}\"\nPORT=\"{{port}}\"\nWEB_PORT=\"{{web_port}}\"\nSOCK=\"/run/tailscale/tailscaled.sock\"\nmkdir -p \"$DATA\" /run/tailscale\n\"$APP/bin/tailscaled\" --state=\"$DATA/tailscaled.state\" --socket=\"$SOCK\" --port=\"$PORT\" &\nPID_D=\"$!\"\nPID_W=\"\"\ncleanup() {\n  [ -n \"$PID_W\" ] && kill \"$PID_W\" 2>/dev/null\n  kill \"$PID_D\" 2>/dev/null\n  wait 2>/dev/null\n  exit 0\n}\ntrap cleanup TERM INT\nfor i in $(seq 1 100); do\n  [ -S \"$SOCK\" ] && break\n  sleep 0.1\ndone\n\"$APP/bin/tailscale\" --socket=\"$SOCK\" web --listen \"127.0.0.1:$WEB_PORT\" --prefix \"/oxapp/{{name}}\" --origin \"{{origin}}\" &\nPID_W=\"$!\"\nwait -n \"$PID_D\" \"$PID_W\"\nrc=$?\ntrap - TERM INT\nkill \"$PID_W\" \"$PID_D\" 2>/dev/null\nwait 2>/dev/null\n[ \"$rc\" = \"0\" ] && rc=1\nexit \"$rc\"\n"
+      }
+    ],
+    "exec": "{{app_dir}}/start.sh",
+    "target": "http://127.0.0.1:{{web_port}}",
+    "workdir": "{{app_dir}}",
+    "restart": "on-failure"
+  }
+}

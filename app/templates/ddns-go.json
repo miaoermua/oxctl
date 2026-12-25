@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "id": "ddns-go",
+  "name": "ddns-go",
+  "title": "DDNS-GO",
+  "desc": "自动获取公网 IPv4/IPv6 并更新到多家 DNS 服务商（阿里云、腾讯云 DNSPod、Cloudflare、华为云等）的动态域名工具，Web 面板默认监听 9876 端口。",
+  "category": "网络",
+  "order": 5,
+  "homepage": "https://github.com/jeessy2/ddns-go",
+  "docs": "https://github.com/jeessy2/ddns-go/wiki",
+  "icon_url": "https://github.com/jeessy2.png?size=256",
+  "version": "6.18.4",
+  "port": 9876,
+  "upstream": {
+    "type": "github-release",
+    "repo": "jeessy2/ddns-go",
+    "prefix": "v"
+  },
+  "inputs": [
+    {
+      "key": "port",
+      "label": "Web 面板端口",
+      "default": "9876",
+      "type": "port"
+    },
+    {
+      "key": "interval",
+      "label": "同步间隔（秒）",
+      "default": "300",
+      "type": "text",
+      "help": "ddns-go 的 -f 参数，默认 300 秒检查一次 IP 变化"
+    }
+  ],
+  "open": "http://{{host_ip}}:{{port}}/",
+  "install": {
+    "type": "binary",
+    "fetch": [
+      {
+        "url": "https://github.com/jeessy2/ddns-go/releases/download/v{{version}}/ddns-go_{{version}}_linux_x86_64.tar.gz",
+        "as": "ddns-go.tar.gz"
+      },
+      {
+        "url": "https://github.com/jeessy2/ddns-go/releases/download/v{{version}}/checksums.txt",
+        "as": "checksums.txt"
+      }
+    ],
+    "checksum": {
+      "kind": "sha256sums",
+      "file": "checksums.txt",
+      "entry": "ddns-go_{{version}}_linux_x86_64.tar.gz",
+      "target": "ddns-go.tar.gz"
+    },
+    "extract": {
+      "file": "ddns-go.tar.gz",
+      "format": "tar.gz",
+      "include": [
+        "ddns-go"
+      ],
+      "dest": "bin"
+    },
+    "exec": "{{app_dir}}/bin/ddns-go -l :{{port}} -f {{interval}} -c {{data_dir}}/ddns-go.yaml",
+    "target": "http://127.0.0.1:{{port}}",
+    "workdir": "{{data_dir}}",
+    "restart": "on-failure"
+  }
+}

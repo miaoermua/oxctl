@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "immich",
+  "name": "immich",
+  "title": "Immich",
+  "desc": "高性能自托管照片与视频管理（官方 Docker Compose：immich-server + immich-machine-learning + PostgreSQL(VectorChord) + Valkey），Web 面板默认 2283 端口；媒体、数据库与模型缓存均保存在 /vol1/@appdata/immich。",
+  "category": "媒体",
+  "order": 7,
+  "homepage": "https://github.com/immich-app/immich",
+  "docs": "https://docs.immich.app/install/docker-compose",
+  "icon_url": "https://github.com/immich-app.png?size=256",
+  "version": "4.0.1",
+  "port": 2283,
+  "upstream": {
+    "type": "github-release",
+    "repo": "immich-app/immich",
+    "prefix": "v"
+  },
+  "inputs": [
+    {
+      "key": "port",
+      "label": "Web 端口",
+      "default": "2283",
+      "type": "port"
+    },
+    {
+      "key": "db_pass",
+      "label": "PostgreSQL 密码",
+      "default": "immich",
+      "type": "text",
+      "help": "仅允许字母与数字，不要含特殊字符或空格；首次部署后修改密码不会同步到已有数据库"
+    },
+    {
+      "key": "image_tag",
+      "label": "镜像标签",
+      "default": "v{{version}}",
+      "type": "text",
+      "help": "默认锁定到模板版本（如 v4.0.1）；可改为 release 或 v4 跟随官方最新发布"
+    }
+  ],
+  "open": "http://{{host_ip}}:{{port}}/",
+  "install": {
+    "type": "docker",
+    "image": "ghcr.io/immich-app/immich-server:{{image_tag}}",
+    "compose": "name: \"{{name}}\"\nservices:\n  immich-server:\n    image: \"ghcr.io/immich-app/immich-server:{{image_tag}}\"\n    container_name: \"oxctl-immich-server\"\n    restart: \"unless-stopped\"\n    ports:\n      - \"{{port}}:2283\"\n    volumes:\n      - \"{{data_dir}}/library:/data\"\n      - \"{{data_dir}}/cache:/cache\"\n    environment:\n      - \"DB_HOSTNAME=database\"\n      - \"DB_USERNAME=postgres\"\n      - \"DB_PASSWORD={{db_pass}}\"\n      - \"DB_DATABASE_NAME=immich\"\n      - \"REDIS_HOSTNAME=redis\"\n      - \"TZ=Asia/Shanghai\"\n    depends_on:\n      - redis\n      - database\n\n  immich-machine-learning:\n    image: \"ghcr.io/immich-app/immich-machine-learning:{{image_tag}}\"\n    container_name: \"oxctl-immich-machine-learning\"\n    restart: \"unless-stopped\"\n    volumes:\n      - \"{{data_dir}}/model-cache:/cache\"\n    environment:\n      - \"TZ=Asia/Shanghai\"\n\n  redis:\n    image: \"docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7\"\n    container_name: \"oxctl-immich-redis\"\n    restart: \"unless-stopped\"\n\n  database:\n    image: \"ghcr.io/immich-app/postgres:19-vectorchord1.5.0\"\n    container_name: \"oxctl-immich-postgres\"\n    restart: \"unless-stopped\"\n    environment:\n      - \"POSTGRES_PASSWORD={{db_pass}}\"\n      - \"POSTGRES_USER=postgres\"\n      - \"POSTGRES_DB=immich\"\n      - \"POSTGRES_INITDB_ARGS=--data-checksums\"\n      - \"TZ=Asia/Shanghai\"\n    volumes:\n      - \"{{data_dir}}/postgres:/var/lib/postgresql/data\"\n    shm_size: 128mb\n",
+    "compose_file": "docker-compose.yml",
+    "target": "http://127.0.0.1:{{port}}",
+    "restart": "on-failure"
+  }
+}

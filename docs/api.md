@@ -76,6 +76,11 @@
 | POST | `/api/apps` | 是 | 注入/更新三方应用 |
 | POST | `/api/apps/{name}/action` | 是 | 应用关联单元的启停操作 |
 | DELETE | `/api/apps/{name}` | 是 | 移除注入应用 |
+| GET | `/api/templates` | 是 | 应用模板列表（安装状态、可更新版本） |
+| POST | `/api/templates/check` | 是 | 检查模板上游最新版本 |
+| POST | `/api/templates/{id}/install` | 是 | 按模板部署为 fnOS 原生应用 |
+| POST | `/api/templates/{id}/update` | 是 | 按模板当前版本重新部署并重启 |
+| DELETE | `/api/templates/{id}` | 是 | 卸载模板应用（含数据目录） |
 | GET | `/api/guard` | 是 | 遥测/更新拦截状态 |
 | POST | `/api/guard` | 是 | 设置拦截开关并应用 |
 | POST | `/api/guard/apply` | 是 | 按当前开关重新应用（不修改开关） |
@@ -332,11 +337,15 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
 | `target` / `url` | string | 与 `static` 二选一 | 上游地址：纯数字端口（1–5 位，如 `18081`）会规范化为 `http://127.0.0.1:18081`；否则必须是 `http://` 或 `https://` 开头 |
 | `static` / `static_dir` | string | 与 `target` 二选一 | 静态目录绝对路径，必须存在且为目录 |
 | `icon` | string | 否 | 图标 URL（仅存入应用记录）；缺省：静态目录存在 `icon.png` 时为 `/oxapp/<name>/icon.png`，否则 `/oxctl/icon.png` |
+| `icon_file` | string | 否 | 256px 图标文件绝对路径（写入 `ICON_256.PNG` / `icon_256.png`，模板部署使用） |
+| `icon_small_file` | string | 否 | 64px 图标文件绝对路径（写入 `ICON.PNG` / `icon_64.png`）；缺省复用 `icon_file` |
 | `unit` | string | 否 | 关联的已有 systemd 单元，必须匹配 `^[A-Za-z0-9_.@-]+\.service$` |
 | `exec` / `command` | string | 否 | 启动命令，必须以 `/` 开头；填写后自动创建并管理 `oxapp-<name>.service` |
+| `docker` | object | 否 | `{"project":"<compose 项目名>","folder":"<绝对目录>","config_file":"docker-compose.yml"}`：声明为 Docker Compose 应用，生成 `cmd/main -> <folder>/oxctl-ctl.sh` 生命周期桥接并存入应用记录；`project` 需匹配 `^[a-z0-9][a-z0-9_-]{0,31}$` |
 | `workdir` | string | 否 | 默认 `/` |
 | `user` | string | 否 | 默认 `root`，正则 `^[A-Za-z_][A-Za-z0-9_-]*$` |
 | `restart` | string | 否 | 默认 `on-failure`，取值同服务创建 |
+| `version` | string | 否 | 写入 appcenter `app.version` 与 manifest，默认 `APP_VERSION` |
 | `enabled` | bool | 否 | 仅当本次新建了 `oxapp-<name>.service` 时生效，默认 `true`（`false` 时不 enable） |
 
 约束：
@@ -369,27 +378,63 @@ curl -s -X POST -H "X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)" \
   http://127.0.0.1:16767/api/apps
 ```
 
-### POST `/api/apps/{name}/action` — 应用单元操作
+### POST `/api/apps/{name}/action` — 应用启停操作
 
 请求体：`{"action": "start|stop|restart|enable|disable"}`
 
-- 应用未关联 `unit` 时返回 `400 {"ok": false, "error": "该应用未关联 systemd 单元"}`。
+- **systemd 应用**（有 `unit`）：执行 `systemctl <action> <unit>`，返回 `200 {"ok": true, "app": {...}, "status": {...}}`（注意：无论 systemctl 返回码如何都返回 200，实际结果以 `status` 为准）。
+- **Docker 应用**（无 `unit`、有 `docker`）：`action` 仅支持 `start|stop|restart`（`enable|disable` 返回 400）；执行 `/bin/bash <folder>/oxctl-ctl.sh <action>`（内部为 `docker compose -p <project> -f <compose> up -d --remove-orphans` / `stop` / stop+up），成功返回 `200 {"ok": true, "app": {...}, "status": {...}}`，compose 返回非 0 时返回 `500 {"ok": false, "error": "docker compose ... 失败：...", "app": {...}, "status": {...}}`。
+- 应用既无 `unit` 也无 `docker` 时返回 `400 {"ok": false, "error": "该应用未关联 systemd 单元"}`。
 - 应用不存在返回 404；action 非法返回 400。
-- 执行 `systemctl <action> <unit>` 后返回 `200 {"ok": true, "app": {...}, "status": {...}}`（注意：无论 systemctl 返回码如何都返回 200，实际结果以 `status` 为准）。
 - 写入历史 `app.<action>`。
 
 ### DELETE `/api/apps/{name}` — 移除应用
 
 执行顺序：
 
-1. 若应用的 unit 属于 oxctl 自动创建（`own_unit: true`）：`systemctl disable --now <unit>`、删除 unit 文件、`daemon-reload`；关联的已有单元（`own_unit: false`）不动。
-2. 删除 appcenter 中的 `app_shortcut`、`app_open`、`app_service`、`app_user_group`、`app`，并删除 `trim_sac.entry` 中 `source` 为 `trim.app-center` / `oxctl` / `oxctl-app` 的记录。
-3. 删除落盘：`/var/apps_ui/<name>` 软链、`/var/apps/<name>`、`/vol1/@app{center,conf,home,meta,temp,data}/<name>`（含 `@appdata` 数据目录）。
-4. 从 `state.json` 移除记录，写入历史 `app.remove`。
+1. 若应用带 `docker`：`docker compose -p <project> -f <compose> down --remove-orphans`，并从 `/usr/trim/etc/dockermgr.conf` 的 `projects` 移除该项目（如有改动则重启 `dockermgr.service`）。
+2. 若应用的 unit 属于 oxctl 自动创建（`own_unit: true`）：`systemctl disable --now <unit>`、删除 unit 文件、`daemon-reload`；关联的已有单元（`own_unit: false`）不动。
+3. 删除 appcenter 中的 `app_shortcut`、`app_open`、`app_service`、`app_user_group`、`app`，并删除 `trim_sac.entry` 中 `source` 为 `trim.app-center` / `oxctl` / `oxctl-app` 的记录。
+4. 删除落盘：`/var/apps_ui/<name>` 软链、`/var/apps/<name>`、`/vol1/@app{center,conf,home,meta,temp,data}/<name>`（含 `@appdata` 数据目录）。
+5. 从 `state.json` 移除记录，写入历史 `app.remove`。
 
 响应：`200 {"ok": true, "removed": "<name>"}`；清理 appcenter 失败返回 500，应用不存在 404。
 
 ---
+
+## 应用模板接口
+
+模板格式、字段与部署行为详见 [templates.md](templates.md)。
+
+### GET `/api/templates`
+
+返回 `{"ok":true,"templates":[...]}`，每项含 `id`、`name`、`title`、`desc`、`category`、`homepage`、`docs`、`version`、`kind`（`binary`/`docker`）、`inputs`（默认值已渲染）、`installed`、`installed_version`、`app_name`、`compose_project`、`dockermgr_registered`、`open_url`、`inputs_value`、`latest`、`latest_error`、`checked_at`、`best_version`、`update_available`。`/api/state` 返回的 `templates` 与此一致。
+
+### POST `/api/templates/check`
+
+无请求体（`{}`）。逐个请求模板 `upstream` 最新版本并缓存到 `state.json.template_latest`，返回 `{"ok":true,"checked_at":"...","templates":[...]}`；单个上游失败记录到该项 `latest_error`，不使整个请求失败。同步执行，上游较慢时耗时数秒。
+
+### POST `/api/templates/{id}/install`
+
+```json
+{ "inputs": { "port": "11211", "config_port": "22020" } }
+```
+
+- 400：参数校验失败（如端口越界、必填项缺失）
+- 404：模板不存在
+- 409：同名应用已存在
+- 500：下载、校验、解压、`docker compose pull` 或写入 appcenter 失败（`error` 为具体原因）
+- 200：`{"ok":true,"app":{...},"template":{...},"warning":"..."}`（`warning` 在 unit 写入但启动失败，或 Docker 模板部署成功但未登记到 fnOS Docker Compose 时出现）
+
+同步执行：二进制模板会下载并校验压缩包、解压、写文件、创建应用；Docker 模板会生成 compose 并拉取镜像、生成 `oxctl-ctl.sh`、把项目登记进 `/usr/trim/etc/dockermgr.conf` 并重启 `dockermgr.service`。Docker 部署在创建应用阶段失败时会回滚已登记的 Compose 项目（`compose down` + 注销）。CLI 已放宽超时到 900 秒。
+
+### POST `/api/templates/{id}/update`
+
+无请求体。使用已保存的 `template_inputs` 与模板当前 `version` 重新部署，更新 appcenter 版本与 manifest，随后 binary 应用 `systemctl restart oxapp-<name>.service`、Docker 应用若原本在运行则执行 `oxctl-ctl.sh restart` 重建容器，保留 `/vol1/@appdata/<name>` 数据。返回 `{"ok":true,"from":"旧版本","to":"新版本","app":{...},"template":{...}}`；重启失败时带 `warning`。
+
+### DELETE `/api/templates/{id}`
+
+删除对应应用（桌面入口、appcenter 记录、unit、`/vol1/@appdata/<name>`）并清理 `/opt/oxctl-apps/<name>`；Docker 模板先执行 `docker compose -p <project> down --remove-orphans` 并从 `dockermgr.conf` 注销项目。返回 `{"ok":true,"removed":"<name>","template":"<id>"}`。
 
 ## 拦截（guard）接口
 

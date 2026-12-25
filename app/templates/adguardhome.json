@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "adguardhome",
+  "name": "adguardhome",
+  "title": "AdGuard Home",
+  "desc": "全网 DNS 广告与跟踪拦截器（DNS 服务器 + Web 管理面板）。首次启动后打开管理面板按向导初始化；管理面板默认 3000 端口，DNS 默认 53 端口（若被系统占用需在配置中调整）。",
+  "category": "网络",
+  "order": 6,
+  "homepage": "https://github.com/AdguardTeam/AdGuardHome",
+  "docs": "https://github.com/AdguardTeam/AdGuardHome/wiki",
+  "icon_url": "https://github.com/AdguardTeam.png?size=256",
+  "version": "1.0.3",
+  "port": 3000,
+  "upstream": {
+    "type": "github-release",
+    "repo": "AdguardTeam/AdGuardHome",
+    "prefix": "v"
+  },
+  "inputs": [],
+  "open": "http://{{host_ip}}:3000/",
+  "install": {
+    "type": "binary",
+    "fetch": [
+      {
+        "url": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v{{version}}/AdGuardHome_linux_amd64.tar.gz",
+        "as": "AdGuardHome.tar.gz"
+      },
+      {
+        "url": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v{{version}}/checksums.txt",
+        "as": "checksums.txt"
+      }
+    ],
+    "checksum": {
+      "kind": "sha256sums",
+      "file": "checksums.txt",
+      "entry": "./AdGuardHome_linux_amd64.tar.gz",
+      "target": "AdGuardHome.tar.gz"
+    },
+    "extract": {
+      "file": "AdGuardHome.tar.gz",
+      "format": "tar.gz",
+      "include": [
+        "AdGuardHome"
+      ],
+      "dest": "bin"
+    },
+    "exec": "{{app_dir}}/bin/AdGuardHome -w {{data_dir}} --no-check-update",
+    "target": "http://127.0.0.1:3000",
+    "workdir": "{{data_dir}}",
+    "restart": "on-failure"
+  }
+}

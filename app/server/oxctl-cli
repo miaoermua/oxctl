@@ -23,6 +23,9 @@ shift 2>/dev/null || true
 post() { # post <path> <json>
   printf '%s' "$2" | curl -s --noproxy '*' -m 30 -X POST -H "X-OxCtl-Token: ${TOK}" -H "Content-Type: application/json" -H "X-OxCtl-Actor: ai" --data-binary @- "${BASE}$1"
 }
+post_long() { # 模板部署/更新可能下载或拉取镜像，放宽超时
+  printf '%s' "$2" | curl -s --noproxy '*' -m 900 -X POST -H "X-OxCtl-Token: ${TOK}" -H "Content-Type: application/json" -H "X-OxCtl-Actor: ai" --data-binary @- "${BASE}$1"
+}
 
 case "${cmd}" in
   state)
@@ -104,6 +107,29 @@ print(json.dumps({"name":sys.argv[1],"title":sys.argv[2],"target":sys.argv[3],"i
     ;;
   app-rm)
     curl -s --noproxy '*' -m 30 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/apps/${1:-}"
+    ;;
+  templates)
+    curl -s --noproxy '*' -m 30 -H "X-OxCtl-Token: ${TOK}" "${BASE}/api/templates"
+    ;;
+  tpl-check)
+    post "/api/templates/check" '{}'
+    ;;
+  tpl-install)
+    # tpl-install <id> [key=value ...]
+    tid="${1:-}"; shift || true
+    post_long "/api/templates/${tid}/install" "$(python3 -c 'import json,sys
+d={}
+for a in sys.argv[1:]:
+    if "=" in a:
+        k,v=a.split("=",1); d[k]=v
+print(json.dumps({"inputs":d}))' "$@")"
+    ;;
+  tpl-update)
+    # tpl-update <id>
+    post_long "/api/templates/${1:-}/update" '{}'
+    ;;
+  tpl-rm)
+    curl -s --noproxy '*' -m 120 -X DELETE -H "X-OxCtl-Token: ${TOK}" -H "X-OxCtl-Actor: ai" "${BASE}/api/templates/${1:-}"
     ;;
   help|*)
     curl -s --noproxy '*' -m 15 "${BASE}/api/help"

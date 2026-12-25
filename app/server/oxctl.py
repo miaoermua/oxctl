@@ -4,7 +4,7 @@
 # Copyright (C) 2026 miaoermua
 """OxCtl —— fnOS 本地应用与服务管理面板后端。
 
-纯 Python 标准库实现，不依赖第三方包、不发起任何外部网络请求。
+纯 Python 标准库实现，不依赖第三方包；仅应用模板检查/部署时访问上游发布源。
 同时监听两个入口：
   * unix socket（/run/oxctl/oxctl.sock）—— 直接注入宿主 nginx（/oxctl/ -> /app/oxctl/）；
   * TCP 127.0.0.1:16767 —— 本机直连与 AI CLI 调用（需 token）。
@@ -16,17 +16,24 @@ import http.client
 import json
 import mimetypes
 import os
+import posixpath
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import struct
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
+import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import ThreadingMixIn, UnixStreamServer
@@ -90,6 +97,14 @@ GUARD_GROUPS = {
 # 防火墙规则预留：按分组生成 nftables 规则文本，但目前只展示、不下发（applied=False）
 GUARD_FIREWALL_TABLE = "inet oxctl_guard"
 GUARD_FIREWALL_APPLIED = False
+
+# 应用模板：模板 JSON 位于 <安装目录>/templates（安装后 /usr/local/oxctl/templates），
+# 模板部署的二进制/配置放在 TEMPLATE_ROOT/<name>，持久数据放在 /vol1/@appdata/<name>。
+TEMPLATE_ROOT = "/opt/oxctl-apps"
+TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
+# fnOS Docker 管理服务（dockermgr）的工程清单：docker 类型模板部署后登记到 projects，
+# 重启 dockermgr.service 后 fnOS「Docker -> Compose」列表即可看到并启停。
+DOCKERMGR_CONF = "/usr/trim/etc/dockermgr.conf"
 
 
 def now_str():
@@ -206,15 +221,29 @@ class WsHub:
         self.broadcast({"notify": ["oxctl.state"]})
 
 
+def _default_templates_dir():
+    env = os.environ.get("OXCTL_TEMPLATES", "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.normpath(os.path.join(here, "..", "templates"))
+    if os.path.isdir(cand):
+        return cand
+    return "/usr/local/oxctl/templates"
+
+
 class Ctx:
-    def __init__(self, data_dir, appdest, www_dir, socket_path, tcp_addr):
+    def __init__(self, data_dir, appdest, www_dir, socket_path, tcp_addr, templates_dir=""):
         self.data_dir = data_dir
         self.appdest = appdest
         self.www_dir = www_dir
         self.socket_path = socket_path
         self.tcp_addr = tcp_addr
+        self.templates_dir = templates_dir or _default_templates_dir()
         self.hub = WsHub()
         self.lock = threading.RLock()
+        self.tpl_lock = threading.Lock()
+        self.docker_lock = threading.Lock()
         self.log_path = os.path.join(data_dir, "oxctl.log")
         os.makedirs(data_dir, exist_ok=True)
         self.token = self._load_token()
@@ -248,6 +277,7 @@ class Ctx:
             "guard": {k: v["default"] for k, v in GUARD_GROUPS.items()},
             "timers_original": None,
             "history": [],
+            "template_latest": {},
         }
         try:
             d = json.load(open(p, "r", encoding="utf-8"))
@@ -790,7 +820,7 @@ APP_SERVICE_CONTROL = ('{"show":0,"showRoute":1,"auth":1,"port":2,"path":2,"full
 
 def _appcenter_register(name, title, desc, route, icon="ui/images/icon_{0}.png",
                         app_path="/var/apps/oxctl", micro_app=True, service_name=None,
-                        version=None):
+                        version=None, status="running"):
     """把应用写进 appcenter 库（app / app_service / app_open / app_shortcut）。
 
     fnOS 桌面入口 trim_sac.entry 由 trim_sac 服务从 appcenter 库自动同步生成：
@@ -816,17 +846,21 @@ def _appcenter_register(name, title, desc, route, icon="ui/images/icon_{0}.png",
         "Desc": desc, "ChangeLog": "", "DisplayName": title, "BackupGuide": "",
     }}, ensure_ascii=False)
     version = str(version or APP_VERSION)
+    st = status if status in ("running", "stopped") else "running"
     app_id, err = _psql_at("SELECT id FROM app WHERE app_name=%s ORDER BY id LIMIT 1;" % q(name))
     if err:
         return 1, "查询 appcenter.app 失败：%s" % err, ""
     if app_id:
+        # install_volume_id/data_volume_id 必须写成卷 ID（1 = /vol1），留空会让
+        # appcenter-cli start 报 APP_START_FAILED_INSTALL_VOLUME_NOT_FOUND（code 11012）
         sql = """
-UPDATE app SET name=%(title)s, version=%(ver)s, source='thirdparty', status='running',
+UPDATE app SET name=%(title)s, version=%(ver)s, version_id='0', source='thirdparty', status=%(status)s,
+    install_volume_id=1, data_share_volume_id=0, data_volume_id=1,
     manual_install=true, is_stop=true, is_uninstall=true, is_non_manual_stop=false,
     micro_app=%(micro)s, native_app=false, path=%(path)s, install_type='volume',
     i18n_matadata=%(i18n)s, updated_at=now()
 WHERE id=%(id)s;
-""" % {"title": q(title), "ver": q(version), "micro": micro, "path": q(app_path),
+""" % {"title": q(title), "ver": q(version), "status": q(st), "micro": micro, "path": q(app_path),
        "i18n": q(i18n), "id": app_id}
         rc, out, err = run_psql(sql, APP_DB)
         if rc != 0:
@@ -834,19 +868,21 @@ WHERE id=%(id)s;
     else:
         sql = """
 INSERT INTO app (
-    app_name, name, version, maintainer, distributor, download_count, install_type, path,
+    app_name, name, version, version_id, maintainer, distributor, download_count, install_type, path,
+    install_volume_id, data_share_volume_id, data_volume_id,
     manual_install, is_stop, is_uninstall, is_beta, is_docker, min_size, source, status,
     is_non_manual_stop, is_systemd_uint, disable_authorization_path, features, micro_app,
     native_app, support_backup, backup_check_storage, platform, file_types, is_power_off_stop,
     i18n_matadata, created_at, updated_at, appmeta_disabled, signature_trusted
 ) VALUES (
-    %(name)s, %(title)s, %(ver)s, 'local', 'local', 0, 'volume', %(path)s,
-    true, true, true, false, false, 0, 'thirdparty', 'running',
+    %(name)s, %(title)s, %(ver)s, '0', 'local', 'local', 0, 'volume', %(path)s,
+    1, 0, 1,
+    true, true, true, false, false, 0, 'thirdparty', %(status)s,
     false, false, false, NULL, %(micro)s,
     false, false, false, 'x86', '{}', 0,
     %(i18n)s, now(), now(), 0, false
 ) RETURNING id;
-""" % {"name": q(name), "title": q(title), "ver": q(version), "path": q(app_path),
+""" % {"name": q(name), "title": q(title), "ver": q(version), "status": q(st), "path": q(app_path),
        "micro": micro, "i18n": q(i18n)}
         app_id, err = _psql_at(sql)
         if err or not app_id:
@@ -1007,9 +1043,19 @@ def _is_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def _main_script(unit=None):
-    """appcenter 的 cmd/main：有受管 systemd 单元则委托 systemctl，否则空实现。"""
-    if unit:
+def _main_script(unit=None, docker_ctl=None):
+    """appcenter 的 cmd/main：有受管 systemd 单元则委托 systemctl；
+    docker 应用委托 compose 生命周期脚本（oxctl-ctl.sh）；否则空实现。"""
+    if docker_ctl:
+        body = """#!/bin/bash
+# oxctl generated lifecycle bridge -> docker compose (%s)
+CTL=%s
+case "$1" in
+  start|stop|restart|status) exec "$CTL" "$1" ;;
+  *) exit 0 ;;
+esac
+""" % (docker_ctl, shlex.quote(docker_ctl))
+    elif unit:
         body = """#!/bin/bash
 # oxctl generated lifecycle bridge -> systemd unit %s
 UNIT=%s
@@ -1044,8 +1090,275 @@ def _entry_config(name, title, desc, route, service_name):
     return json.dumps(obj, ensure_ascii=False, indent=4) + "\n"
 
 
+def _dockermgr_conf_path():
+    return os.environ.get("OXCTL_DOCKERMGR_CONF", DOCKERMGR_CONF)
+
+
+def _dockermgr_load(path):
+    """读取 fnOS dockermgr.conf；文件不存在返回 None。"""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("dockermgr.conf 不是 JSON 对象")
+    if not isinstance(data.get("projects"), list):
+        data["projects"] = []
+    return data
+
+
+def _dockermgr_save(path, data):
+    tmp = path + ".oxctl-new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    try:
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _dockermgr_restart():
+    """dockermgr 内存缓存了 projects，改完 conf 必须重启服务才会在 Docker UI 生效。"""
+    rc, out, err = sctl("restart", "dockermgr.service")
+    if rc == 0:
+        return True, ""
+    return False, (err or out or ("systemctl rc=%d" % rc))[:300]
+
+
+def _dockermgr_save_and_restart(path, data):
+    _dockermgr_save(path, data)
+    return _dockermgr_restart()
+
+
+def _pick_docker_project(name, folder, config_file):
+    """给模板选一个 dockermgr 合法的 Compose 项目名（冲突时追加 -oxctl 后缀）。"""
+    base = name if re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", name or "") else "oxctl-app"
+    try:
+        data = _dockermgr_load(_dockermgr_conf_path())
+    except Exception:
+        data = None
+    projects = [p for p in ((data or {}).get("projects") or []) if isinstance(p, dict)]
+    for p in projects:
+        if p.get("folder") == folder and p.get("config_file") == config_file and p.get("name"):
+            return p["name"]
+    used = set(p.get("name") for p in projects if p.get("name"))
+    cand, i = base, 0
+    while cand in used:
+        i += 1
+        suf = "-oxctl" if i == 1 else "-oxctl%d" % i
+        cand = base[:32 - len(suf)] + suf
+    return cand
+
+
+def dockermgr_register_project(folder, config_file, name):
+    """把 compose 项目登记进 fnOS Docker 的 Compose 列表。
+
+    返回 (ok, changed, msg)：ok=False 表示未登记（非 fnOS / 无 dockermgr.conf / 失败），
+    调用方应把 msg 作为告警而非安装失败。
+    """
+    path = _dockermgr_conf_path()
+    if not os.path.isfile(path):
+        return False, False, "未找到 %s（非 fnOS 或未安装 Docker）" % path
+    folder = os.path.abspath(folder)
+    config_file = config_file or "docker-compose.yml"
+    try:
+        data = _dockermgr_load(path)
+        if data is None:
+            return False, False, "未找到 %s" % path
+        projects = data["projects"]
+        entry, changed = None, False
+        for p in projects:
+            if isinstance(p, dict) and p.get("name") == name:
+                entry = p
+                break
+        if entry is None:
+            entry = {
+                "config_file": config_file,
+                "created": int(time.time() * 1000),
+                "folder": folder,
+                "name": name,
+                "source": 1,
+            }
+            projects.append(entry)
+            changed = True
+        else:
+            for k, v in (("folder", folder), ("config_file", config_file)):
+                if entry.get(k) != v:
+                    entry[k] = v
+                    changed = True
+            if "created" not in entry:
+                entry["created"] = int(time.time() * 1000)
+                changed = True
+            if "source" not in entry:
+                entry["source"] = 1
+                changed = True
+        if not changed:
+            return True, False, ""
+        _dockermgr_save(path, data)
+        ok, msg = _dockermgr_restart()
+        if not ok:
+            return False, True, "已写入 dockermgr.conf，但重启 dockermgr 失败：%s" % msg
+        return True, True, ""
+    except Exception as e:  # noqa
+        return False, False, str(e)
+
+
+def dockermgr_unregister_project(name, folder=None):
+    """从 fnOS Docker Compose 列表移除项目；返回 (ok, changed, msg)。"""
+    path = _dockermgr_conf_path()
+    if not os.path.isfile(path) or not name:
+        return True, False, ""
+    try:
+        data = _dockermgr_load(path)
+        if data is None:
+            return True, False, ""
+        before = len(data["projects"])
+        data["projects"] = [
+            p for p in data["projects"]
+            if not (isinstance(p, dict) and p.get("name") == name and (folder is None or p.get("folder") == folder))
+        ]
+        if len(data["projects"]) == before:
+            return True, False, ""
+        _dockermgr_save(path, data)
+        ok, msg = _dockermgr_restart()
+        if not ok:
+            return False, True, "已从 dockermgr.conf 移除，但重启 dockermgr 失败：%s" % msg
+        return True, True, ""
+    except Exception as e:  # noqa
+        return False, False, str(e)
+
+
+def _docker_ctl_script(project, cpath, dc):
+    """docker 应用的生命周期脚本（appcenter cmd/main 与 oxctl action_app 共用）。"""
+    docker = shutil.which("docker") or "docker"
+    dc_arr = " ".join(shlex.quote(x) for x in dc)
+    return """#!/bin/bash
+# oxctl generated docker compose lifecycle bridge
+PROJECT=%s
+FILE=%s
+DOCKER=%s
+DC=(%s)
+running() {
+  "$DOCKER" ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "status=running" 2>/dev/null | grep -q .
+}
+case "$1" in
+  start)   exec "${DC[@]}" -p "$PROJECT" -f "$FILE" up -d --remove-orphans ;;
+  stop)    exec "${DC[@]}" -p "$PROJECT" -f "$FILE" stop ;;
+  restart) "${DC[@]}" -p "$PROJECT" -f "$FILE" stop >/dev/null 2>&1 || true
+           exec "${DC[@]}" -p "$PROJECT" -f "$FILE" up -d --remove-orphans ;;
+  status)  running ;;
+  *) echo "usage: $0 start|stop|restart|status" >&2; exit 2 ;;
+esac
+""" % (shlex.quote(project), shlex.quote(cpath), shlex.quote(docker), dc_arr)
+
+
+def _docker_ctl_path(docker):
+    return os.path.join(docker.get("folder") or "", "oxctl-ctl.sh")
+
+
+def _docker_status(docker):
+    """docker 应用状态（按 compose 项目标签统计容器），字段与 unit_status 保持一致。"""
+    empty = {"exists": False, "load": "", "active": "", "sub": "", "enabled": "", "pid": "", "restarts": 0, "since": "", "exit_code": ""}
+    if not isinstance(docker, dict) or not docker.get("project"):
+        return empty
+    folder = docker.get("folder") or ""
+    cfile = docker.get("config_file") or "docker-compose.yml"
+    exists = bool(folder) and os.path.isdir(folder)
+    st = dict(empty)
+    st["exists"] = exists
+    st["load"] = "loaded" if exists else ""
+    if not exists:
+        return st
+    d = shutil.which("docker") or "docker"
+    rc, out, _err = run([d, "ps", "-a", "--filter", "label=com.docker.compose.project=%s" % docker["project"],
+                         "--format", "{{.State}}"], timeout=10)
+    states = [s.strip().lower() for s in (out or "").splitlines() if s.strip()] if rc == 0 else []
+    running = sum(1 for s in states if s == "running")
+    if states:
+        if running == len(states):
+            st["active"], st["sub"] = "active", "running"
+        elif running > 0:
+            st["active"], st["sub"] = "active", "running %d/%d" % (running, len(states))
+        else:
+            st["active"], st["sub"] = "inactive", "exited"
+    else:
+        st["active"], st["sub"] = "inactive", "stopped"
+    return st
+
+
+APPCENTER_CLI = "/usr/trim/bin/appcenter-cli"
+
+
+def _appcenter_cli_path():
+    if os.path.isfile(APPCENTER_CLI):
+        return APPCENTER_CLI
+    return shutil.which("appcenter-cli") or ""
+
+
+def _appcenter_cli_call(args, timeout=300):
+    """调用飞牛 appcenter-cli；返回 (rc, out, err)。[Error] 前缀也视为失败（其退出码常为 0）。"""
+    cli = _appcenter_cli_path()
+    if not cli:
+        return 127, "", "appcenter-cli 不存在"
+    rc, out, err = run([cli] + list(args), timeout=timeout)
+    if rc == 0 and "[Error]" in ((out or "") + (err or "")):
+        rc = 1
+    return rc, out, err
+
+
+def appcenter_cli_status(name):
+    """appcenter 库里的应用状态（running / stopped / start / noinstall ...）；不可用时返回空串。"""
+    cli = _appcenter_cli_path()
+    if not cli:
+        return ""
+    rc, out, err = run([cli, "status", name], timeout=20)
+    if rc != 0:
+        return ""
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    return lines[-1].lower() if lines else ""
+
+
+def _docker_ctl_call(docker, action, timeout=300):
+    ctl = _docker_ctl_path(docker or {})
+    if not ctl or not os.path.isfile(ctl):
+        return 500, "", "生命周期脚本缺失：%s" % ctl
+    return run(["/bin/bash", ctl, action], timeout=timeout)
+
+
+def _docker_app_action(name, docker, action):
+    """docker 应用启停：优先 appcenter-cli 维护 fnOS 应用状态与桌面入口，不可用时回退 oxctl-ctl.sh。
+
+    直接跑 compose 不经过 appcenter 时，appcenter.app.status 与桌面入口 trim_sac.entry.state
+    不会同步（例如停止后 entry 仍为 running，桌面仍显示图标；或 appcenter 把退出当崩溃标成
+    status='start' 后桌面图标消失且启动容器也不会自动恢复）。
+    """
+    if _appcenter_cli_path():
+        if action == "start":
+            ac = appcenter_cli_status(name)
+            if ac == "running":
+                # appcenter 记录已运行（可能只是容器被外部停掉），appcenter-cli 会直接说 already started
+                return _docker_ctl_call(docker, "start")
+            rc, out, err = _appcenter_cli_call(["start", name], timeout=300)
+            if rc == 0 and _docker_status(docker).get("active") != "active":
+                return _docker_ctl_call(docker, "start")
+            return rc, out, err
+        if action == "stop":
+            rc, out, err = _appcenter_cli_call(["stop", name], timeout=300)
+            if rc == 0 and _docker_status(docker).get("active") == "active":
+                return _docker_ctl_call(docker, "stop")
+            return rc, out, err
+        if action == "restart":
+            _appcenter_cli_call(["stop", name], timeout=300)
+            rc, out, err = _appcenter_cli_call(["start", name], timeout=300)
+            if rc == 0 and _docker_status(docker).get("active") != "active":
+                return _docker_ctl_call(docker, "start")
+            return rc, out, err
+    return _docker_ctl_call(docker, action)
+
+
 def _provision_app(name, title, desc, route, unit=None, service_name=None,
-                   icon_src=None, version=APP_VERSION):
+                   icon_src=None, icon_small_src=None, version=APP_VERSION, docker_ctl=None):
     """按 appcenter 安装后的真实布局落盘（等价于 fnpack + appcenter-cli install-local 的产物）。
 
     关键点（实测）：appcenter 启停应用时会读取 /var/apps_ui/<app> -> /var/apps/<app>/target/ui
@@ -1101,7 +1414,7 @@ checksum              = %s
         _write_text(os.path.join(appdir, "manifest"), manifest)
 
         # cmd/main + 其余生命周期脚本
-        _write_text(os.path.join(appdir, "cmd", "main"), _main_script(unit), 0o755)
+        _write_text(os.path.join(appdir, "cmd", "main"), _main_script(unit, docker_ctl), 0o755)
         for s in APP_LIFECYCLE:
             _write_text(os.path.join(appdir, "cmd", s), "#!/bin/bash\nexit 0\n", 0o755)
 
@@ -1113,23 +1426,30 @@ checksum              = %s
         _write_text(os.path.join(appcenter_dir, "config", "privilege"), priv)
         _write_text(os.path.join(appcenter_dir, "config", "resource"), res)
 
-        # 图标：包图标 + 桌面入口图标
-        icon_bytes = None
-        for cand in (icon_src, APP_SELF_ICON):
-            if cand and os.path.isfile(cand):
-                with open(cand, "rb") as f:
-                    icon_bytes = f.read()
-                break
-        if icon_bytes is not None:
-            for p in (os.path.join(appdir, "ICON.PNG"), os.path.join(appdir, "ICON_256.PNG"),
-                      os.path.join(appcenter_dir, "ICON.PNG"), os.path.join(appcenter_dir, "ICON_256.PNG")):
+        # 图标：包图标 + 桌面入口图标（ICON.PNG / icon_64 用 64px，ICON_256.PNG / icon_256 用 256px）
+        def _read_icon(path):
+            if path and os.path.isfile(path):
+                try:
+                    with open(path, "rb") as f:
+                        return f.read()
+                except OSError:
+                    return None
+            return None
+        icon_big = _read_icon(icon_src) or _read_icon(APP_SELF_ICON)
+        icon_small = _read_icon(icon_small_src) or icon_big
+        if icon_big is not None:
+            for p in (os.path.join(appdir, "ICON.PNG"), os.path.join(appcenter_dir, "ICON.PNG")):
                 with open(p, "wb") as f:
-                    f.write(icon_bytes)
+                    f.write(icon_small)
+            for p in (os.path.join(appdir, "ICON_256.PNG"), os.path.join(appcenter_dir, "ICON_256.PNG")):
+                with open(p, "wb") as f:
+                    f.write(icon_big)
             imgdir = os.path.join(appcenter_dir, "ui", "images")
             os.makedirs(imgdir, exist_ok=True)
-            for fn in ("icon_64.png", "icon_256.png"):
-                with open(os.path.join(imgdir, fn), "wb") as f:
-                    f.write(icon_bytes)
+            with open(os.path.join(imgdir, "icon_64.png"), "wb") as f:
+                f.write(icon_small)
+            with open(os.path.join(imgdir, "icon_256.png"), "wb") as f:
+                f.write(icon_big)
 
         # target/ui/config（桌面入口声明）
         _write_text(os.path.join(appcenter_dir, "ui", "config"),
@@ -1218,7 +1538,10 @@ def _app_public(a):
     unit = a.get("unit") or ""
     d["route"] = APP_ROUTE_PREFIX + a["name"] + "/"
     d["entry_source"] = APP_ENTRY_SOURCE
-    d["status"] = unit_status(unit) if unit else {"exists": False, "active": "", "sub": "", "enabled": "", "pid": ""}
+    if a.get("docker"):
+        d["status"] = _docker_status(a["docker"])
+    else:
+        d["status"] = unit_status(unit) if unit else {"exists": False, "active": "", "sub": "", "enabled": "", "pid": ""}
     return d
 
 
@@ -1256,15 +1579,40 @@ def create_app(ctx, body, actor="ui"):
     exec_cmd = _clean(body.get("exec") or body.get("command"), 600)
     if unit and not re.match(r"^[A-Za-z0-9_.@-]+\.service$", unit):
         return 400, {"ok": False, "error": "unit 必须是 xxx.service 形式"}
-    if exec_cmd and not exec_cmd.startswith("/"):
+    if exec_cmd and not os.path.isabs(exec_cmd):
         return 400, {"ok": False, "error": "启动命令 exec 必须以绝对路径开头"}
     workdir = _clean(body.get("workdir"), 300) or "/"
+    if not os.path.isabs(workdir):
+        return 400, {"ok": False, "error": "workdir 必须是绝对路径"}
     user = _clean(body.get("user"), 40) or "root"
     if not re.match(r"^[A-Za-z_][A-Za-z0-9_-]*$", user):
         return 400, {"ok": False, "error": "user 非法"}
     restart = _clean(body.get("restart"), 20) or "on-failure"
     if restart not in ("no", "on-success", "on-failure", "on-abnormal", "on-abort", "always"):
         return 400, {"ok": False, "error": "restart 取值非法"}
+    version = _clean(body.get("version"), 40) or APP_VERSION
+    icon_file = _clean(body.get("icon_file"), 400)
+    if icon_file and not os.path.isabs(icon_file):
+        return 400, {"ok": False, "error": "icon_file 必须是绝对路径"}
+    icon_small_file = _clean(body.get("icon_small_file"), 400)
+    if icon_small_file and not os.path.isabs(icon_small_file):
+        return 400, {"ok": False, "error": "icon_small_file 必须是绝对路径"}
+    docker = body.get("docker")
+    docker_ctl = None
+    if docker is not None:
+        if not isinstance(docker, dict):
+            return 400, {"ok": False, "error": "docker 必须是对象"}
+        d_project = _clean(docker.get("project"), 64)
+        d_folder = _clean(docker.get("folder"), 400)
+        d_cfile = _clean(docker.get("config_file"), 64) or "docker-compose.yml"
+        if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", d_project):
+            return 400, {"ok": False, "error": "docker.project 仅允许小写字母/数字/_/-，长度 1–32"}
+        if not os.path.isabs(d_folder):
+            return 400, {"ok": False, "error": "docker.folder 必须是绝对路径"}
+        if d_cfile not in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+            return 400, {"ok": False, "error": "docker.config_file 非法"}
+        docker = {"project": d_project, "folder": d_folder, "config_file": d_cfile}
+        docker_ctl = _docker_ctl_path(docker)
 
     existing = find_app(ctx, name)
     own_unit = bool(existing.get("own_unit")) if existing else False
@@ -1312,18 +1660,25 @@ def create_app(ctx, body, actor="ui"):
         "user": user,
         "restart": restart,
         "exec": exec_cmd,
+        "version": version,
         "created_at": (existing or {}).get("created_at") or now_str(),
         "updated_at": now_str(),
     }
+    if docker:
+        app["docker"] = docker
     route = APP_ROUTE_PREFIX + name + "/"
     icon_src = ""
-    if static_dir:
+    if icon_file and os.path.isfile(icon_file):
+        icon_src = icon_file
+    elif static_dir:
         cand = os.path.join(static_dir, "icon.png")
         if os.path.isfile(cand):
             icon_src = cand
+    icon_small_src = icon_small_file if (icon_small_file and os.path.isfile(icon_small_file)) else ""
     rc_p, err_p = _provision_app(name, title, desc, route, unit=(unit or None),
                                  service_name=name + ".Application", icon_src=icon_src or None,
-                                 version=APP_VERSION)
+                                 icon_small_src=icon_small_src or None,
+                                 version=version, docker_ctl=docker_ctl)
     if rc_p != 0:
         if created_unit and unit:
             sctl("stop", unit)
@@ -1333,9 +1688,12 @@ def create_app(ctx, body, actor="ui"):
                 pass
             sctl("daemon-reload")
         return 500, {"ok": False, "error": err_p}
+    # docker 应用先登记为 stopped，由调用方（安装/更新）经 appcenter-cli start 拉起：
+    # 这样 appcenter 走完整的启动流程（同步桌面入口 state=running 并广播事件）
+    reg_status = "stopped" if (docker and _appcenter_cli_path()) else "running"
     rc2, err2, appcenter_id = _appcenter_register(
         name, title, desc, route, icon="ui/images/icon_{0}.png",
-        app_path="/var/apps/" + name, micro_app=True, version=APP_VERSION)
+        app_path="/var/apps/" + name, micro_app=True, version=version, status=reg_status)
     if rc2 != 0:
         _deprovision_app(name)
         if created_unit and unit:
@@ -1376,6 +1734,18 @@ def action_app(ctx, name, action, actor="ui"):
     if not app:
         return 404, {"ok": False, "error": "未找到注入应用：%s" % name}
     unit = app.get("unit") or ""
+    docker = app.get("docker")
+    if docker and not unit:
+        if action not in ("start", "stop", "restart"):
+            return 400, {"ok": False, "error": "docker 应用 action 仅支持 start|stop|restart"}
+        with ctx.docker_lock:
+            rc, out, err = _docker_app_action(name, docker, action)
+        st = _docker_status(docker)
+        if rc != 0:
+            return 500, {"ok": False, "error": "docker compose %s 失败：%s" % (action, (err or out or ("rc=%d" % rc))[-400:]),
+                         "app": _app_public(app), "status": st}
+        ctx.add_history("app." + action, "%s (compose %s)" % (name, docker.get("project")), actor)
+        return 200, {"ok": True, "app": _app_public(app), "status": st}
     if not unit:
         return 400, {"ok": False, "error": "该应用未关联 systemd 单元"}
     mapping = {"start": ["start", unit], "stop": ["stop", unit], "restart": ["restart", unit],
@@ -1392,6 +1762,14 @@ def delete_app(ctx, name, actor="ui"):
     app = find_app(ctx, _clean(name))
     if not app:
         return 404, {"ok": False, "error": "未找到注入应用：%s" % name}
+    docker = app.get("docker")
+    if docker:
+        folder = docker.get("folder") or ""
+        cpath = os.path.join(folder, docker.get("config_file") or "docker-compose.yml")
+        dc, _ = _docker_compose_cmd()
+        if dc and os.path.isfile(cpath):
+            run(dc + ["-p", docker.get("project") or app["name"], "-f", cpath, "down", "--remove-orphans"], timeout=180)
+        dockermgr_unregister_project(docker.get("project") or "", folder or None)
     if app.get("own_unit") and app.get("unit"):
         unit = app["unit"]
         sctl("disable", "--now", unit)
@@ -1410,10 +1788,743 @@ def delete_app(ctx, name, actor="ui"):
 
 
 def _rewrite_root_urls(text, prefix):
-    """把 HTML/CSS 中的根路径资源改写到 /oxapp/<name>/ 前缀下。"""
-    text = re.sub(r'(\b(?:href|src|action|poster)=["\'])/(?!/)', lambda m: m.group(1) + prefix, text)
-    text = re.sub(r'url\((["\']?)/(?!/)', lambda m: "url(" + m.group(1) + prefix, text)
+    """把 HTML/CSS 中的根路径资源改写到 /oxapp/<name>/ 前缀下（已带前缀的不重复加）。"""
+    esc = re.escape(prefix.lstrip("/"))
+    guard = r"(?!/)(?!(?:" + esc + r"))" if esc else r"(?!/)"
+    text = re.sub(r'(\b(?:href|src|action|poster)=["\'])/' + guard, lambda m: m.group(1) + prefix, text)
+    text = re.sub(r'url\((["\']?)/' + guard, lambda m: "url(" + m.group(1) + prefix, text)
     return text
+
+
+# ---------- 应用模板（一键部署为 fnOS 原生应用，支持检查更新与升级） ----------
+class TemplateError(Exception):
+    pass
+
+
+_HOST_IP_CACHE = ""
+
+
+def detect_host_ip():
+    """探测本机局域网 IPv4（模板里用于生成浏览器可访问的地址）。"""
+    global _HOST_IP_CACHE
+    if _HOST_IP_CACHE:
+        return _HOST_IP_CACHE
+    ip = ""
+    try:
+        rc, out, _ = run(["hostname", "-I"], timeout=5)
+        if rc == 0:
+            for tok in out.split():
+                if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", tok) and not tok.startswith("127."):
+                    ip = tok
+                    break
+    except Exception:
+        pass
+    if not ip:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                cand = s.getsockname()[0]
+                if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", cand) and not cand.startswith("127."):
+                    ip = cand
+            finally:
+                s.close()
+        except Exception:
+            pass
+    _HOST_IP_CACHE = ip or "127.0.0.1"
+    return _HOST_IP_CACHE
+
+
+def render_tpl(s, vars_):
+    return TEMPLATE_VAR_RE.sub(lambda m: str(vars_.get(m.group(1), m.group(0))), "" if s is None else str(s))
+
+
+def _render_final(s, vars_):
+    out = render_tpl(s, vars_)
+    m = TEMPLATE_VAR_RE.search(out)
+    if m:
+        raise TemplateError("模板变量未解析：{{%s}}" % m.group(1))
+    return out
+
+
+def _ver_tuple(v):
+    v = str(v or "").strip().lstrip("vV")
+    parts = []
+    for seg in re.split(r"[._+-]", v):
+        m = re.match(r"^(\d+)", seg)
+        parts.append(int(m.group(1)) if m else 0)
+    return tuple(parts[:6])
+
+
+def _vercmp(a, b):
+    ta, tb = list(_ver_tuple(a)), list(_ver_tuple(b))
+    n = max(len(ta), len(tb), 3)
+    ta += [0] * (n - len(ta))
+    tb += [0] * (n - len(tb))
+    return (ta > tb) - (ta < tb)
+
+
+def _parse_mode(v, default=0o644):
+    if v is None or v == "":
+        return default
+    if isinstance(v, int):
+        return v
+    try:
+        return int(str(v).strip(), 8)
+    except ValueError:
+        return default
+
+
+def load_templates(ctx):
+    out = []
+    try:
+        names = sorted(os.listdir(ctx.templates_dir))
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(ctx.templates_dir, fn), "r", encoding="utf-8") as f:
+                t = json.load(f)
+            if not isinstance(t, dict):
+                continue
+            if not re.match(r"^[a-z0-9][a-z0-9._-]{0,31}$", str(t.get("id") or "")):
+                continue
+            if not re.match(r"^[a-z0-9][a-z0-9._-]{0,31}$", str(t.get("name") or "")):
+                continue
+            if not t.get("version"):
+                continue
+            inst = t.get("install")
+            if not isinstance(inst, dict) or inst.get("type") not in ("binary", "docker"):
+                continue
+            if not inst.get("target"):
+                continue
+            out.append(t)
+        except Exception as e:  # noqa
+            try:
+                ctx.log("template load failed %s: %s" % (fn, e))
+            except Exception:
+                pass
+    out.sort(key=lambda t: (t.get("order", 100), t.get("id", "")))
+    return out
+
+
+def find_template(ctx, tid):
+    for t in load_templates(ctx):
+        if t.get("id") == tid:
+            return t
+    return None
+
+
+def _builtin_vars(tpl, host_ip_val=None):
+    name = tpl["name"]
+    v = {
+        "version": str(tpl.get("version", "")),
+        "id": tpl["id"],
+        "name": name,
+        "title": tpl.get("title") or name,
+        "app_dir": os.path.join(TEMPLATE_ROOT, name),
+        "data_dir": os.path.join(APP_VOL, "@appdata", name),
+        "host_ip": host_ip_val or detect_host_ip(),
+    }
+    if tpl.get("port") not in (None, ""):
+        v["port"] = str(tpl["port"])
+    return v
+
+
+def _preview_inputs(tpl):
+    """给前端展示具体默认值（渲染 {{host_ip}} / {{port}} / {{version}} 等内置变量）。"""
+    vars_ = _builtin_vars(tpl)
+    out = []
+    for inp in tpl.get("inputs") or []:
+        key = inp.get("key", "")
+        if not re.match(r"^[a-z][a-z0-9_]{0,31}$", key):
+            continue
+        val = render_tpl(inp.get("default", ""), vars_)
+        vars_.setdefault(key, val)
+        out.append({
+            "key": key,
+            "label": inp.get("label") or key,
+            "default": val,
+            "type": inp.get("type", "text"),
+            "help": inp.get("help", ""),
+            "required": bool(inp.get("required", False)),
+        })
+    return out
+
+
+def _resolve_template_vars(tpl, supplied, host_ip_val=None):
+    vars_ = _builtin_vars(tpl, host_ip_val)
+    supplied = supplied if isinstance(supplied, dict) else {}
+    resolved = {}
+    for inp in tpl.get("inputs") or []:
+        key = inp.get("key", "")
+        if not re.match(r"^[a-z][a-z0-9_]{0,31}$", key):
+            raise TemplateError("模板输入定义非法：%s" % key)
+        default = render_tpl(inp.get("default", ""), vars_)
+        val = default
+        if key in supplied and supplied[key] is not None and str(supplied[key]).strip() != "":
+            val = _clean(supplied[key], 300)
+        val = str(val).strip()
+        typ = inp.get("type", "text")
+        if typ == "port":
+            if not re.match(r"^\d{1,5}$", val) or not (1 <= int(val) <= 65535):
+                raise TemplateError("%s 需为 1–65535 的端口：%s" % (inp.get("label") or key, val or "(空)"))
+            val = str(int(val))
+        else:
+            if not val and inp.get("required"):
+                raise TemplateError("请填写：%s" % (inp.get("label") or key))
+            if len(val) > 300:
+                raise TemplateError("%s 过长" % (inp.get("label") or key))
+        vars_[key] = val
+        resolved[key] = val
+    return vars_, resolved
+
+
+def _safe_join(base, rel):
+    rel = str(rel or "").replace("\\", "/").lstrip("/")
+    p = os.path.normpath(os.path.join(base, rel))
+    base_n = os.path.normpath(base)
+    if not (p == base_n or p.startswith(base_n + os.sep)):
+        raise TemplateError("路径越界：%s" % rel)
+    return p
+
+
+def _http_request(url, timeout=30, accept="*/*"):
+    req = urllib.request.Request(url, headers={"User-Agent": "oxctl/%s" % APP_VERSION, "Accept": accept})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _http_get_json(url, timeout=20):
+    try:
+        with _http_request(url, timeout=timeout, accept="application/json") as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise TemplateError("请求上游失败 HTTP %s：%s" % (e.code, url))
+    except Exception as e:
+        raise TemplateError("请求上游失败：%s（%s）" % (url, e))
+
+
+def _http_download(url, dest, timeout=300):
+    try:
+        with _http_request(url, timeout=timeout) as r, open(dest, "wb") as f:
+            while True:
+                b = r.read(64 * 1024)
+                if not b:
+                    break
+                f.write(b)
+    except urllib.error.HTTPError as e:
+        raise TemplateError("下载失败 HTTP %s：%s" % (e.code, url))
+    except Exception as e:
+        raise TemplateError("下载失败：%s（%s）" % (url, e))
+    if not os.path.isfile(dest) or os.path.getsize(dest) <= 0:
+        raise TemplateError("下载内容为空：%s" % url)
+
+
+def _mkstaging(ctx):
+    base = os.path.join(ctx.data_dir, "tmp")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(prefix="oxctl-tpl-", dir=base)
+
+
+def _verify_checksum(spec, fdir, vars_):
+    kind = spec.get("kind", "sha256sums")
+    fpath = os.path.join(fdir, str(spec.get("file") or ""))
+    target = os.path.join(fdir, str(spec.get("target") or ""))
+    if not os.path.isfile(fpath) or not os.path.isfile(target):
+        raise TemplateError("校验文件缺失：%s" % (spec.get("file") or "?"))
+    data = open(fpath, "r", encoding="utf-8", errors="replace").read()
+    want = ""
+    if kind == "hex":
+        m = re.search(r"\b([0-9a-fA-F]{64})\b", data)
+        if m:
+            want = m.group(1).lower()
+    else:
+        entry = _render_final(spec.get("entry", ""), vars_)
+        for line in data.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[1].lstrip("*") == entry and re.match(r"^[0-9a-fA-F]{64}$", parts[0]):
+                want = parts[0].lower()
+                break
+    if not want:
+        raise TemplateError("未在 %s 中找到校验值" % spec.get("file"))
+    h = hashlib.sha256()
+    with open(target, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    got = h.hexdigest()
+    if got != want:
+        raise TemplateError("SHA256 校验失败：%s（期望 %s…，实际 %s…）" % (spec.get("target"), want[:12], got[:12]))
+
+
+def _extract_members(archive, fmt, include, dest_dir, mode=0o755):
+    os.makedirs(dest_dir, exist_ok=True)
+    inc = set(str(x) for x in (include or []))
+    written = []
+
+    def _put(basename, data):
+        if basename in ("", ".", "..") or "/" in basename or "\\" in basename:
+            raise TemplateError("压缩包内文件名非法：%s" % basename)
+        p = os.path.join(dest_dir, basename)
+        tmp = p + ".oxctl-new"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, p)
+        written.append(basename)
+
+    fmt = (fmt or "zip").lower()
+    if fmt == "zip":
+        try:
+            with zipfile.ZipFile(archive) as z:
+                for zi in z.infolist():
+                    if zi.is_dir():
+                        continue
+                    b = posixpath.basename(zi.filename.rstrip("/"))
+                    if inc and b not in inc:
+                        continue
+                    _put(b, z.read(zi))
+        except zipfile.BadZipFile:
+            raise TemplateError("压缩包损坏：%s" % os.path.basename(archive))
+    elif fmt in ("tar.gz", "tgz", "tar"):
+        try:
+            with tarfile.open(archive, "r:gz" if fmt in ("tar.gz", "tgz") else "r:*") as tf:
+                for m in tf.getmembers():
+                    if not m.isfile():
+                        continue
+                    b = posixpath.basename(m.name.rstrip("/"))
+                    if inc and b not in inc:
+                        continue
+                    f = tf.extractfile(m)
+                    if f is not None:
+                        _put(b, f.read())
+        except (tarfile.TarError, OSError):
+            raise TemplateError("压缩包损坏：%s" % os.path.basename(archive))
+    else:
+        raise TemplateError("不支持的压缩格式：%s" % fmt)
+    missing = inc - set(written)
+    if missing:
+        raise TemplateError("压缩包中缺少文件：%s" % ", ".join(sorted(missing)))
+    return written
+
+
+def _docker_compose_cmd():
+    d = shutil.which("docker")
+    if d:
+        rc, _out, _err = run([d, "compose", "version"], timeout=10)
+        if rc == 0:
+            return [d, "compose"], ""
+    dc = shutil.which("docker-compose")
+    if dc:
+        return [dc], ""
+    return None, "未找到 docker compose（请先在 fnOS 安装并启用 Docker）"
+
+
+def _fetch_template_icon(tpl, vars_, app_dir):
+    """下载模板图标：icon_url -> icon.png(256px)，icon_small_url -> icon_64.png(64px)。
+    返回 (big_path, small_path)；任意一张下载失败时回退到另一张，都没有则返回空串。"""
+    def _one(url, fn):
+        if not url:
+            return ""
+        try:
+            p = os.path.join(app_dir, fn)
+            _http_download(_render_final(url, vars_), p, timeout=30)
+            if os.path.getsize(p) < 64:
+                return ""
+            return p
+        except Exception:
+            return ""
+    big = _one(tpl.get("icon_url") or "", "icon.png")
+    small = _one(tpl.get("icon_small_url") or "", "icon_64.png")
+    if not big:
+        big = small
+    if not small:
+        small = big
+    return big, small
+
+
+def _prepare_binary(ctx, tpl, vars_, staging):
+    inst = tpl["install"]
+    app_dir = vars_["app_dir"]
+    os.makedirs(app_dir, exist_ok=True)
+    fdir = os.path.join(staging, "fetch")
+    os.makedirs(fdir, exist_ok=True)
+    for f in inst.get("fetch") or []:
+        as_ = _clean(f.get("as"), 80)
+        if not re.match(r"^[A-Za-z0-9._-]{1,80}$", as_):
+            raise TemplateError("fetch.as 非法：%r" % f.get("as"))
+        _http_download(_render_final(f.get("url", ""), vars_), os.path.join(fdir, as_))
+    cks = inst.get("checksum")
+    if isinstance(cks, dict):
+        cks = [cks]
+    for c in cks or []:
+        _verify_checksum(c, fdir, vars_)
+    # fetch 条目带 path 时直接落到 app_dir（单文件二进制，无需解压）
+    for f in inst.get("fetch") or []:
+        rel = f.get("path")
+        if not rel:
+            continue
+        src = os.path.join(fdir, _clean(f.get("as"), 80))
+        if not os.path.isfile(src):
+            raise TemplateError("待安装文件不存在：%s" % f.get("as"))
+        dst = _safe_join(app_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + ".oxctl-new"
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, _parse_mode(f.get("mode"), 0o755))
+        os.replace(tmp, dst)
+    exts = inst.get("extract")
+    if isinstance(exts, dict):
+        exts = [exts]
+    for ex in exts or []:
+        archive = os.path.join(fdir, str(ex.get("file") or ""))
+        if not os.path.isfile(archive):
+            raise TemplateError("待解压文件不存在：%s" % ex.get("file"))
+        dest_dir = _safe_join(app_dir, ex.get("dest") or "bin")
+        _extract_members(archive, ex.get("format", "zip"), ex.get("include") or [], dest_dir,
+                         _parse_mode(ex.get("mode"), 0o755))
+    for f in inst.get("files") or []:
+        p = _safe_join(app_dir, f.get("path") or "")
+        _write_text(p, _render_final(f.get("content", ""), vars_), _parse_mode(f.get("mode"), 0o644))
+
+
+def _prepare_docker(ctx, tpl, vars_, staging):
+    inst = tpl["install"]
+    app_dir = vars_["app_dir"]
+    dc, err = _docker_compose_cmd()
+    if not dc:
+        raise TemplateError(err)
+    os.makedirs(app_dir, exist_ok=True)
+    os.makedirs(vars_["data_dir"], exist_ok=True)
+    image = _render_final(inst.get("image", ""), vars_)
+    if not image:
+        raise TemplateError("模板缺少镜像地址（install.image）")
+    compose = _render_final(inst.get("compose", ""), vars_)
+    cfile = inst.get("compose_file") or "docker-compose.yml"
+    if cfile not in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        cfile = "docker-compose.yml"
+    cpath = os.path.join(app_dir, cfile)
+    old = None
+    if os.path.isfile(cpath):
+        try:
+            old = open(cpath, "r", encoding="utf-8").read()
+        except Exception:
+            old = None
+    _write_text(cpath, compose)
+    for f in inst.get("files") or []:
+        p = _safe_join(app_dir, f.get("path") or "")
+        _write_text(p, _render_final(f.get("content", ""), vars_), _parse_mode(f.get("mode"), 0o644))
+    rc, out, err = run(dc + ["-f", cpath, "pull"], timeout=900)
+    if rc != 0:
+        if old is not None:
+            _write_text(cpath, old)
+        raise TemplateError("拉取镜像失败（%s）：%s" % (image, (err or out or ("rc=%d" % rc))[-600:]))
+    project = _pick_docker_project(vars_["name"], app_dir, cfile)
+    _write_text(os.path.join(app_dir, "oxctl-ctl.sh"), _docker_ctl_script(project, cpath, dc), 0o755)
+    # 兼容旧文档/手工调用：start.sh 等价于 oxctl-ctl.sh start
+    _write_text(os.path.join(app_dir, "start.sh"),
+                "#!/bin/bash\nset -e\ncd %s\nexec ./oxctl-ctl.sh start\n" % shlex.quote(app_dir), 0o755)
+    ok, changed, msg = dockermgr_register_project(app_dir, cfile, project)
+    return {
+        "compose_file": cfile,
+        "project": project,
+        "compose_path": cpath,
+        "dockermgr_registered": ok,
+        "dockermgr_changed": changed,
+        "dockermgr_error": "" if ok else msg,
+    }
+
+
+def _deploy_template_files(ctx, tpl, vars_, staging):
+    typ = tpl["install"].get("type")
+    if typ == "binary":
+        _prepare_binary(ctx, tpl, vars_, staging)
+        return {}
+    elif typ == "docker":
+        return _prepare_docker(ctx, tpl, vars_, staging) or {}
+    else:
+        raise TemplateError("不支持的模板类型：%s" % typ)
+
+
+def _template_app_body(tpl, vars_, icon_path="", icon_small_path="", prep=None):
+    inst = tpl["install"]
+    body = {
+        "name": vars_["name"],
+        "title": tpl.get("title") or vars_["name"],
+        "desc": tpl.get("desc", ""),
+        "target": _render_final(inst.get("target", ""), vars_),
+        "exec": _render_final(inst.get("exec", ""), vars_),
+        "workdir": _render_final(inst.get("workdir") or vars_["app_dir"], vars_),
+        "restart": inst.get("restart") or "on-failure",
+        "version": vars_["version"],
+        "icon_file": icon_path or "",
+        "icon_small_file": icon_small_path or "",
+        "enabled": True,
+    }
+    if prep and prep.get("project"):
+        body["docker"] = {
+            "project": prep["project"],
+            "folder": vars_["app_dir"],
+            "config_file": prep.get("compose_file") or "docker-compose.yml",
+        }
+    return body
+
+
+def _prep_warning(prep):
+    if prep and prep.get("project") and not prep.get("dockermgr_registered"):
+        msg = prep.get("dockermgr_error") or "未知原因"
+        return "已部署，但未登记到 fnOS Docker 的 Compose 列表：%s" % msg
+    return ""
+
+
+def _rollback_docker(prep, vars_):
+    if not prep or not prep.get("project"):
+        return
+    try:
+        dc, _ = _docker_compose_cmd()
+        cpath = prep.get("compose_path")
+        if dc and cpath and os.path.isfile(cpath):
+            run(dc + ["-p", prep["project"], "-f", cpath, "down", "--remove-orphans"], timeout=120)
+        dockermgr_unregister_project(prep["project"], vars_["app_dir"])
+    except Exception:
+        pass
+
+
+def _render_optional(s, vars_):
+    try:
+        return _render_final(s or "", vars_)
+    except TemplateError:
+        return ""
+
+
+def _mark_template_app(app, tpl, resolved, vars_, prep=None):
+    inst = tpl.get("install") or {}
+    app["template"] = tpl["id"]
+    app["template_version"] = vars_["version"]
+    app["template_inputs"] = resolved
+    app["template_kind"] = inst.get("type", "")
+    app["template_compose_file"] = inst.get("compose_file") or "docker-compose.yml"
+    app["template_compose_project"] = (prep or {}).get("project") or ""
+    app["template_dockermgr_registered"] = bool((prep or {}).get("dockermgr_registered"))
+    app["template_open"] = _render_optional(tpl.get("open", ""), vars_)
+    app["homepage"] = tpl.get("homepage", "")
+
+
+def _template_public_info(ctx, tpl):
+    latest_map = ctx.state.get("template_latest") or {}
+    apps = ctx.state.get("apps") or []
+    app = next((a for a in apps if a.get("template") == tpl["id"]), None)
+    inst = tpl.get("install") or {}
+    info = {
+        "id": tpl["id"],
+        "name": tpl["name"],
+        "title": tpl.get("title") or tpl["name"],
+        "desc": tpl.get("desc", ""),
+        "category": tpl.get("category", ""),
+        "homepage": tpl.get("homepage", ""),
+        "docs": tpl.get("docs", ""),
+        "version": tpl.get("version", ""),
+        "kind": inst.get("type", ""),
+        "inputs": _preview_inputs(tpl),
+    }
+    latest = latest_map.get(tpl["id"]) or {}
+    info["latest"] = latest.get("version", "")
+    info["latest_error"] = latest.get("error", "")
+    info["checked_at"] = latest.get("checked_at", "")
+    info["installed"] = bool(app)
+    info["installed_version"] = (app or {}).get("template_version") or ""
+    info["app_name"] = (app or {}).get("name") or ""
+    info["compose_project"] = (app or {}).get("template_compose_project") or ""
+    info["dockermgr_registered"] = bool((app or {}).get("template_dockermgr_registered"))
+    info["open_url"] = (app or {}).get("template_open") or ""
+    info["inputs_value"] = (app or {}).get("template_inputs") or {}
+    info["update_available"] = False
+    if app and info["installed_version"]:
+        best = tpl.get("version", "")
+        if info["latest"] and _vercmp(info["latest"], best) > 0:
+            best = info["latest"]
+        info["update_available"] = _vercmp(best, info["installed_version"]) > 0
+        info["best_version"] = best
+    else:
+        info["best_version"] = tpl.get("version", "")
+    return info
+
+
+def list_templates(ctx):
+    return [_template_public_info(ctx, t) for t in load_templates(ctx)]
+
+
+def _fetch_latest_version(tpl):
+    up = tpl.get("upstream") or {"type": "github-release", "repo": tpl.get("repo", ""), "prefix": tpl.get("tag_prefix", "v")}
+    typ = up.get("type")
+    if typ == "github-release":
+        repo = up.get("repo") or tpl.get("repo") or ""
+        if "/" not in repo:
+            raise TemplateError("模板缺少 upstream.repo")
+        data = _http_get_json("https://api.github.com/repos/%s/releases/latest" % repo)
+        ver = str(data.get("tag_name") or "")
+        prefix = up.get("prefix", tpl.get("tag_prefix", "v"))
+        if prefix and ver.startswith(prefix):
+            ver = ver[len(prefix):]
+    elif typ == "json":
+        data = _http_get_json(up.get("url", ""))
+        ver = str(data.get(up.get("version_key") or "version") or "")
+    else:
+        raise TemplateError("不支持的 upstream.type：%s" % typ)
+    ver = ver.strip()
+    if not re.match(r"^\d+(?:\.\d+){1,3}", ver):
+        raise TemplateError("上游返回版本号异常：%r" % ver)
+    return ver
+
+
+def check_template_updates(ctx, actor="ui"):
+    latest = {}
+    for tpl in load_templates(ctx):
+        try:
+            v = _fetch_latest_version(tpl)
+            latest[tpl["id"]] = {"version": v, "checked_at": now_str()}
+        except Exception as e:  # noqa
+            latest[tpl["id"]] = {"error": str(e)[:300], "checked_at": now_str()}
+    with ctx.lock:
+        ctx.state["template_latest"] = latest
+        summary = ", ".join("%s=%s" % (k, v.get("version") or ("err" if v.get("error") else "?")) for k, v in latest.items())
+        ctx.add_history("template.check", summary, actor)
+        ctx.save()
+        return 200, {"ok": True, "checked_at": now_str(), "templates": list_templates(ctx)}
+
+
+def install_template(ctx, tid, inputs, actor="ui"):
+    with ctx.tpl_lock:
+        tpl = find_template(ctx, tid)
+        if not tpl:
+            return 404, {"ok": False, "error": "未找到应用模板：%s" % tid}
+        with ctx.lock:
+            existing = next((a for a in ctx.state.get("apps", []) if a.get("template") == tid), None)
+            name_busy = bool(find_app(ctx, tpl["name"]))
+        if existing or name_busy:
+            return 409, {"ok": False, "error": "应用已存在：%s（可执行更新，或先卸载）" % tpl["name"]}
+        try:
+            vars_, resolved = _resolve_template_vars(tpl, inputs)
+        except TemplateError as e:
+            return 400, {"ok": False, "error": str(e)}
+        staging = _mkstaging(ctx)
+        prep = {}
+        try:
+            prep = _deploy_template_files(ctx, tpl, vars_, staging) or {}
+            icon_path, icon_small_path = _fetch_template_icon(tpl, vars_, vars_["app_dir"])
+            body = _template_app_body(tpl, vars_, icon_path, icon_small_path, prep)
+            with ctx.lock:
+                code, res = create_app(ctx, body, actor)
+                if code != 200:
+                    _rollback_docker(prep, vars_)
+                    return code, res
+                app = find_app(ctx, tpl["name"])
+                _mark_template_app(app, tpl, resolved, vars_, prep)
+                warning = _prep_warning(prep) or app.get("warning") or ""
+                if app.get("docker"):
+                    with ctx.docker_lock:
+                        rc_s, o_s, e_s = _docker_app_action(app["name"], app["docker"], "start")
+                    if rc_s != 0 and not warning:
+                        warning = "容器启动失败：%s" % ((e_s or o_s or ("rc=%d" % rc_s))[-300:])
+                if warning:
+                    app["warning"] = warning
+                ctx.add_history("template.install", "%s %s" % (tid, vars_["version"]), actor)
+                ctx.save()
+                out = {"ok": True, "app": _app_public(app), "template": _template_public_info(ctx, tpl)}
+                if warning:
+                    out["warning"] = warning
+                return 200, out
+        except TemplateError as e:
+            _rollback_docker(prep, vars_)
+            return 500, {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa
+            _rollback_docker(prep, vars_)
+            return 500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def update_template(ctx, tid, actor="ui"):
+    with ctx.tpl_lock:
+        tpl = find_template(ctx, tid)
+        if not tpl:
+            return 404, {"ok": False, "error": "未找到应用模板：%s" % tid}
+        with ctx.lock:
+            app = next((a for a in ctx.state.get("apps", []) if a.get("template") == tid), None)
+            stored_inputs = dict((app or {}).get("template_inputs") or {})
+            old_ver = (app or {}).get("template_version") or ""
+        if not app:
+            return 404, {"ok": False, "error": "尚未部署：%s" % tid}
+        was_running = bool(app.get("docker")) and _docker_status(app["docker"]).get("active") == "active"
+        try:
+            vars_, resolved = _resolve_template_vars(tpl, stored_inputs)
+        except TemplateError as e:
+            return 400, {"ok": False, "error": str(e)}
+        staging = _mkstaging(ctx)
+        prep = {}
+        try:
+            prep = _deploy_template_files(ctx, tpl, vars_, staging) or {}
+            icon_path, icon_small_path = _fetch_template_icon(tpl, vars_, vars_["app_dir"])
+            body = _template_app_body(tpl, vars_, icon_path, icon_small_path, prep)
+            with ctx.lock:
+                code, res = create_app(ctx, body, actor)
+                if code != 200:
+                    return code, res
+                app = find_app(ctx, tpl["name"])
+                _mark_template_app(app, tpl, resolved, vars_, prep)
+                out = {"ok": True, "app": _app_public(app), "from": old_ver, "to": vars_["version"]}
+                warn = _prep_warning(prep)
+                if warn:
+                    out["warning"] = warn
+                unit = app.get("unit") or ""
+                if unit:
+                    rc_r, o_r, e_r = sctl("restart", unit)
+                    if rc_r != 0:
+                        out["warning"] = "文件已更新，但重启服务失败：%s" % (e_r or o_r or ("rc=%d" % rc_r))
+                elif app.get("docker") and was_running:
+                    # 有 appcenter-cli 时 create_app 已把状态登记为 stopped，用 start 重放完整启动流程；
+                    # 否则回退 ctl restart（与原行为一致）
+                    act = "start" if _appcenter_cli_path() else "restart"
+                    with ctx.docker_lock:
+                        rc_r, o_r, e_r = _docker_app_action(app["name"], app["docker"], act)
+                    if rc_r != 0 and not out.get("warning"):
+                        out["warning"] = "文件已更新，但重启容器失败：%s" % ((e_r or o_r or ("rc=%d" % rc_r))[-300:])
+                ctx.add_history("template.update", "%s %s -> %s" % (tid, old_ver or "?", vars_["version"]), actor)
+                ctx.save()
+                out["app"] = _app_public(app)
+                out["template"] = _template_public_info(ctx, tpl)
+                if app.get("warning") and not out.get("warning"):
+                    out["warning"] = app["warning"]
+                return 200, out
+        except TemplateError as e:
+            return 500, {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa
+            return 500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def uninstall_template(ctx, tid, actor="ui"):
+    with ctx.tpl_lock:
+        tpl = find_template(ctx, tid)
+        if not tpl:
+            return 404, {"ok": False, "error": "未找到应用模板：%s" % tid}
+        with ctx.lock:
+            app = next((a for a in ctx.state.get("apps", []) if a.get("template") == tid), None)
+        if not app:
+            return 404, {"ok": False, "error": "尚未部署：%s" % tid}
+        name = app["name"]
+        with ctx.lock:
+            code, res = delete_app(ctx, name, actor)
+            if code != 200:
+                return code, res
+        app_dir = os.path.join(TEMPLATE_ROOT, name)
+        shutil.rmtree(app_dir, ignore_errors=True)
+        with ctx.lock:
+            ctx.add_history("template.remove", "%s (%s)" % (tid, name), actor)
+            ctx.save()
+        return 200, {"ok": True, "removed": name, "template": tid}
 
 
 def build_state(ctx):
@@ -1432,6 +2543,7 @@ def build_state(ctx):
         "system": system_info(ctx),
         "services": list_services(ctx),
         "apps": list_apps(ctx),
+        "templates": list_templates(ctx),
         "guard": guard_status(ctx),
         "history": ctx.state["history"][-20:][::-1],
     }
@@ -1456,11 +2568,16 @@ def help_payload(ctx):
             {"method": "DELETE", "path": "/api/adopt/{unit}", "desc": "取消登记（不改动系统单元）"},
             {"method": "GET", "path": "/api/apps", "desc": "已注入的三方应用列表（不走 fpk）"},
             {"method": "POST", "path": "/api/apps", "desc": "注入三方应用并写入桌面入口，body: {\"name\":\"demo\",\"title\":\"Demo\",\"target\":\"http://127.0.0.1:8080\"}；也可用 static 指定静态目录，exec 自动建 oxapp-<name>.service"},
-            {"method": "POST", "path": "/api/apps/{name}/action", "desc": "应用关联 unit 的 start|stop|restart|enable|disable"},
+            {"method": "POST", "path": "/api/apps/{name}/action", "desc": "应用启停：systemd 应用 start|stop|restart|enable|disable；docker 应用 start|stop|restart（docker compose）"},
             {"method": "DELETE", "path": "/api/apps/{name}", "desc": "移除桌面入口、路由与 oxctl 创建的 unit"},
+            {"method": "GET", "path": "/api/templates", "desc": "应用模板列表（含安装状态、可更新版本）"},
+            {"method": "POST", "path": "/api/templates/check", "desc": "检查上游最新版本（GitHub Release / 版本 JSON）"},
+            {"method": "POST", "path": "/api/templates/{id}/install", "desc": "按模板部署为 fnOS 原生应用，body: {\"inputs\":{\"port\":\"11211\"}}"},
+            {"method": "POST", "path": "/api/templates/{id}/update", "desc": "按模板当前版本重新部署并重启（保留数据与输入参数）"},
+            {"method": "DELETE", "path": "/api/templates/{id}", "desc": "卸载模板应用（移除应用、服务、数据目录与模板文件）"},
             {"method": "WS", "path": "/websocket?type=main", "desc": "原生 WebSocket 实时通知（同 fnOS 官方协议）：心跳 {\"req\":\"ping\"} -> {\"res\":\"pong\"}；变更推送 {\"notify\":[\"oxctl.state\"]}"},
         ],
-        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
+        "cli": "oxctl-cli state | add <name> <exec> [title] [workdir] | action <name> <start|stop|restart|enable|disable> | rm <name> | adopt <unit> [title] | apps | app-add <name> <title> <target> [--icon=] [--unit=] [--exec=] [--static=] | app-action <name> <op> | app-rm <name> | templates | tpl-check | tpl-install <id> [key=value ...] | tpl-update <id> | tpl-rm <id> | guard <telemetry|update|docker> <on|off> | logs <name> [lines] | help",
         "example_curl": "curl -s -H 'X-OxCtl-Token: $(cat /var/lib/oxctl/api.token)' http://127.0.0.1:16767/api/state",
     }
 
@@ -1602,7 +2719,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(502, {"ok": False, "error": "invalid target"})
         port = base.port or (443 if base.scheme == "https" else 80)
         qs = urlparse(self.path).query
-        upath = base.path.rstrip("/") + "/" + unquote(sub or "").lstrip("/")
+        bpath = base.path.rstrip("/")
+        sub = unquote(sub or "")
+        if sub in ("", "/") and bpath:
+            upath = bpath  # target 自带路径（如 /ready）时根请求直达该路径
+        else:
+            upath = bpath + "/" + sub.lstrip("/")
         if not upath.startswith("/"):
             upath = "/" + upath
         if qs:
@@ -1785,6 +2907,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/apps":
                     with ctx.lock:
                         return self._json(200, {"ok": True, "apps": list_apps(ctx)})
+                if path == "/api/templates":
+                    with ctx.lock:
+                        return self._json(200, {"ok": True, "templates": list_templates(ctx)})
                 if path == "/api/guard":
                     return self._json(200, {"ok": True, **guard_status(ctx)})
                 m = re.match(r"^/api/services/([^/]+)/logs$", path)
@@ -1837,6 +2962,18 @@ class Handler(BaseHTTPRequestHandler):
                     with ctx.lock:
                         res = apply_guard(ctx, None, actor)
                     return self._json(200, {"ok": True, **res})
+                if path == "/api/templates/check":
+                    code, res = check_template_updates(ctx, actor)
+                    return self._json(code, res)
+                m = re.match(r"^/api/templates/([^/]+)/install$", path)
+                if m:
+                    inputs = body.get("inputs") if isinstance(body.get("inputs"), dict) else {}
+                    code, res = install_template(ctx, unquote(m.group(1)), inputs, actor)
+                    return self._json(code, res)
+                m = re.match(r"^/api/templates/([^/]+)/update$", path)
+                if m:
+                    code, res = update_template(ctx, unquote(m.group(1)), actor)
+                    return self._json(code, res)
                 return self._json(404, {"ok": False, "error": "unknown endpoint", "path": path})
 
             if method == "DELETE":
@@ -1853,6 +2990,10 @@ class Handler(BaseHTTPRequestHandler):
                     with ctx.lock:
                         code, res = delete_app(ctx, unquote(m.group(1)), actor)
                         ctx.save()
+                    return self._json(code, res)
+                m = re.match(r"^/api/templates/([^/]+)$", path)
+                if m:
+                    code, res = uninstall_template(ctx, unquote(m.group(1)), actor)
                     return self._json(code, res)
                 m = re.match(r"^/api/adopt/(.+)$", path)
                 if m:
@@ -1935,6 +3076,43 @@ def _watch_units(ctx, stop_evt):
             pass
 
 
+def _watch_docker_apps(ctx, stop_evt):
+    """低频对齐 docker 应用的实际容器状态与 fnOS appcenter 记录/桌面入口。
+
+    fnOS Docker(Compose) 页面直接启停容器不经过 oxctl：容器退出后 appcenter 轮询会把它标成
+    崩溃（status='start'、is_non_manual_stop=true，桌面入口 state='start' 隐藏），容器再次
+    启动后 appcenter 不会自动恢复 running（桌面图标一直不回来）。有 appcenter-cli 时每 5s
+    检查一次：容器在运行但 appcenter 非 running -> appcenter-cli start 恢复 running 并同步入口。
+    """
+    fail_until = {}
+    while not stop_evt.wait(5):
+        if stop_evt.is_set():
+            break
+        try:
+            with ctx.lock:
+                apps = [(a["name"], dict(a["docker"])) for a in ctx.state.get("apps", [])
+                        if isinstance(a.get("docker"), dict) and not a.get("unit")]
+            if not apps or not _appcenter_cli_path():
+                continue
+            for name, docker in apps:
+                if time.time() < fail_until.get(name, 0):
+                    continue
+                if _docker_status(docker).get("active") != "active":
+                    continue
+                ac = appcenter_cli_status(name)
+                if not ac or ac in ("noinstall", "running"):
+                    continue
+                with ctx.docker_lock:
+                    rc, out, err = _appcenter_cli_call(["start", name], timeout=300)
+                if rc == 0:
+                    with ctx.lock:
+                        ctx.add_history("app.sync", "%s: appcenter %s -> running（容器运行中）" % (name, ac), "system")
+                else:
+                    fail_until[name] = time.time() + 30
+        except Exception:
+            pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="/var/lib/oxctl")
@@ -1942,6 +3120,7 @@ def main():
     ap.add_argument("--www", default="/usr/local/oxctl/www")
     ap.add_argument("--socket", default="/run/oxctl/oxctl.sock")
     ap.add_argument("--tcp", default="0.0.0.0:16767")
+    ap.add_argument("--templates", default="", help="应用模板目录（默认 <server>/../templates）")
     ap.add_argument("--register-self", action="store_true", help="把 oxctl 自己注册进 appcenter 库后退出")
     args = ap.parse_args()
 
@@ -1953,7 +3132,7 @@ def main():
             print("oxctl appcenter registration: FAILED - %s" % err)
         return rc
 
-    ctx = Ctx(args.data, args.appdest, args.www, args.socket, args.tcp)
+    ctx = Ctx(args.data, args.appdest, args.www, args.socket, args.tcp, args.templates)
     write_firewall_plan(ctx)
 
     host, _, port = args.tcp.rpartition(":")
@@ -1976,9 +3155,11 @@ def main():
     t1 = threading.Thread(target=tcpd.serve_forever, name="tcp", daemon=True)
     t2 = threading.Thread(target=unixd.serve_forever, name="unix", daemon=True)
     t3 = threading.Thread(target=_watch_units, args=(ctx, stop_evt), name="watch-units", daemon=True)
+    t4 = threading.Thread(target=_watch_docker_apps, args=(ctx, stop_evt), name="watch-docker", daemon=True)
     t1.start()
     t2.start()
     t3.start()
+    t4.start()
     ctx.log("oxctl %s started: tcp=%s unix=%s data=%s" % (APP_VERSION, args.tcp, args.socket, args.data))
 
     def _stop(signum, frame):

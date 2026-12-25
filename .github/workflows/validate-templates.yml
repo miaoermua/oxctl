@@ -1,0 +1,34 @@
+name: Validate templates
+
+on:
+  push:
+    paths:
+      - "app/templates/**"
+      - "scripts/update_templates.py"
+      - ".github/workflows/validate-templates.yml"
+  pull_request:
+    paths:
+      - "app/templates/**"
+      - "scripts/update_templates.py"
+      - ".github/workflows/validate-templates.yml"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate template JSON
+        run: python scripts/update_templates.py --validate
+
+      - name: Syntax check server and script
+        run: |
+          python -m py_compile app/server/oxctl.py scripts/update_templates.py
+          bash -n app/server/oxctl-cli deploy/install.sh deploy/uninstall.sh

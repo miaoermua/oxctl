@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "cloudflared",
+  "name": "cloudflared",
+  "title": "Cloudflare Tunnel",
+  "desc": "Cloudflare Tunnel 客户端（cloudflared）：用 Tunnel Token 把本机服务安全暴露到 Cloudflare 边缘，无需公网 IP 或端口映射。本机状态页 /ready 由 oxctl 反向代理到桌面入口。",
+  "category": "网络",
+  "order": 4,
+  "homepage": "https://github.com/cloudflare/cloudflared",
+  "docs": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/",
+  "icon_url": "https://github.com/cloudflare.png?size=256",
+  "version": "2026.12.2",
+  "port": 20241,
+  "upstream": {
+    "type": "github-release",
+    "repo": "cloudflare/cloudflared",
+    "prefix": ""
+  },
+  "inputs": [
+    {
+      "key": "token",
+      "label": "Tunnel Token",
+      "default": "",
+      "type": "text",
+      "required": true,
+      "help": "Cloudflare Zero Trust 控制台 -> Networks -> Tunnels 创建隧道后得到的 Token（cloudflared service install <token> 里的那串）"
+    },
+    {
+      "key": "port",
+      "label": "本机状态/指标端口（仅 127.0.0.1）",
+      "default": "20241",
+      "type": "port",
+      "help": "cloudflared 的 metrics 监听地址，提供 /metrics 与 /ready；不占用公网端口"
+    }
+  ],
+  "open": "http://{{host_ip}}:5666/oxapp/cloudflared/",
+  "install": {
+    "type": "binary",
+    "fetch": [
+      {
+        "url": "https://github.com/cloudflare/cloudflared/releases/download/{{version}}/cloudflared-linux-amd64",
+        "as": "cloudflared",
+        "path": "bin/cloudflared",
+        "mode": "0755"
+      }
+    ],
+    "exec": "{{app_dir}}/bin/cloudflared tunnel --metrics 127.0.0.1:{{port}} run --token \"{{token}}\"",
+    "target": "http://127.0.0.1:{{port}}/ready",
+    "workdir": "{{data_dir}}",
+    "restart": "on-failure"
+  }
+}

@@ -310,6 +310,16 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
   white-space:pre-wrap;word-break:break-all;
 }
 
+/* 应用模板 */
+.tpl-note{font-size:12px;line-height:16px;color:var(--text2)}
+.tpl-warn{
+  display:flex;align-items:flex-start;gap:8px;margin-top:16px;padding:10px 12px;
+  background:var(--fill0);border-radius:var(--radius-s);color:var(--text1);font-size:13px;line-height:20px;
+}
+.tpl-warn .dot{margin-top:6px}
+.tpl-warn code{font-family:var(--mono);font-size:12px;background:var(--fill1);border-radius:4px;padding:1px 5px}
+.svc .meta a{font-size:13px;line-height:20px}
+
 /* 免责声明弹窗（对齐fnOS Semi Modal：12px 圆角 / 24px 内边距 / 18px 标题 / 白系遮罩） */
 .linkbtn{border:0;background:transparent;padding:0;font-family:var(--sans);font-size:14px;line-height:20px;color:var(--brand);cursor:pointer}
 .linkbtn:hover{text-decoration:underline}

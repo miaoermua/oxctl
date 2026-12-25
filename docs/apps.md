@@ -184,7 +184,7 @@ esac
 
 | 表 | 写入内容 |
 | --- | --- |
-| `app` | `app_name=<name>`、`name=<title>`、`version=1.0.0`、`source='thirdparty'`、`status='running'`、`manual_install=true`、`is_stop=true`、`is_uninstall=true`、`micro_app=true`、`native_app=false`、`path='/var/apps/<name>'`、`install_type='volume'`、`platform='x86'`、`maintainer/distributor='local'`、`i18n_matadata` 含 `zh-CN.DisplayName/Desc` 等 |
+| `app` | `app_name=<name>`、`name=<title>`、`version=1.0.0`、`version_id='0'`、`source='thirdparty'`、`status='running'`（可通过参数写 `stopped`，docker 模板配合 `appcenter-cli start` 走完整启动流程）、`install_volume_id=1`、`data_volume_id=1`、`data_share_volume_id=0`（卷 ID 留空会导致 `appcenter-cli start` 报 `APP_START_FAILED_INSTALL_VOLUME_NOT_FOUND`/code 11012）、`manual_install=true`、`is_stop=true`、`is_uninstall=true`、`is_non_manual_stop=false`、`micro_app=true`、`native_app=false`、`path='/var/apps/<name>'`、`install_type='volume'`、`platform='x86'`、`maintainer/distributor='local'`、`i18n_matadata` 含 `zh-CN.DisplayName/Desc` 等 |
 | `app_service` | `service_name=<name>.Application`、`title`、`desc`、`icon='ui/images/icon_{0}.png'`、`type='iframe'`、`url=default_url='http://${host}/oxapp/<name>/'`、`is_admin`（仅 `oxctl` 为 true）、`control` 固定为 `{"show":0,"showRoute":1,"auth":1,"port":2,"path":2,"fullUrl":2,"accessPerm":"readonly","portPerm":"","pathPerm":"","fullUrlPerm":""}`、`full_url=''`、`no_display=false` |
 | `app_open` | `open_type='iframe'`、`content=<name>.Application` |
 | `app_shortcut` | `type='desktop'`，存在则不重复插入 |
@@ -285,14 +285,16 @@ nginx `deploy/oxctl-apps.nginx.conf` 将 `/oxapp/` 整体反代到 `unix:/run/ox
 ## 桌面入口与同步机制
 
 - 应用中心桌面入口 `trim_sac.entry` **不由 oxctl 直接写**（除清理历史遗留行外）；oxctl 只写 `appcenter` 库和官方目录布局，由 `trim_sac` 服务自动把 appcenter 应用同步生成 `trim_sac.entry`（`source='trim.app-center'`），入口的 `uri`（protocol/host/port/path）来自 `app_service.url`，图标来自 `app_service.icon`（相对 `app.path` 的 `ui/images/icon_{0}.png`）。
-- 刷新桌面后即出现应用图标，点击后以 iframe 微应用方式打开 `/oxapp/<name>/`（oxctl 自身为 `/oxctl/`）。
-- 应用在前端列表的状态标签：无 `unit` → 「已发布」；有 `unit` → 按 systemd 状态显示「运行中 / failed / 其他」。
+- 刷新桌面后即出现应用图标，点击后以 iframe 微应用方式打开 `/oxapp/<name>/`（oxctl 自身为 `/oxctl/`）。图标只在入口 `trim_sac.entry.state='running'` 时显示；`appcenter.app.status` 变为 `start`/`stopped`（如应用停止、崩溃）时入口同步为对应状态并隐藏。
+- 应用在前端列表的状态标签：无 `unit` → 「已发布」；有 `unit` → 按 systemd 状态显示「运行中 / failed / 其他」；docker 应用按容器状态显示「运行中 / 已停止 / 目录缺失」。
+- **启停与 appcenter 同步**：应用启停优先调用 `/usr/trim/bin/appcenter-cli start|stop <name>`（其内部执行 `/var/apps/<name>/cmd/main` 并更新 `appcenter.app.status`/桌面入口），避免直接跑 compose 导致状态不同步；没有该命令时回退。docker 应用的后台线程 `_watch_docker_apps` 每 5 秒对齐一次：容器在运行而 `appcenter-cli status` 非 `running`（例如在 fnOS Docker → Compose 页面启停后 appcenter 把退出标成 `status='start'`、`is_non_manual_stop=true` 且不会自动恢复）时执行 `appcenter-cli start` 恢复 `running` 与桌面图标。
 
 ## 常见问题
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| 桌面图标不出现 | `trim_sac` 尚未同步或 `appcenter` 写入失败；检查 `GET /api/apps` 是否有 `appcenter_id`，以及 `psql -d appcenter -c "select id,app_name,status from app"` |
+| 桌面图标不出现 | 入口只在 `appcenter.app.status='running'` 且 `trim_sac.entry.state='running'` 时显示。检查 `psql -d appcenter -c "select id,app_name,status,is_non_manual_stop,install_volume_id,data_volume_id from app"` 与 `psql -d trim_sac -c "select app_name,state,is_display from entry"`：`install_volume_id` 为空会导致 `appcenter-cli start` 报 code 11012；在 Docker 页面停止容器后 appcenter 会把状态记为 `start`（崩溃），容器再启动也不会自动恢复，docker 应用的 `_watch_docker_apps` 会在 5 秒内调 `appcenter-cli start` 修正，也可手工执行 `/usr/trim/bin/appcenter-cli start <name>` |
+| appcenter-cli start 失败 code 11012 | `appcenter.app.install_volume_id` 为空（`APP_START_FAILED_INSTALL_VOLUME_NOT_FOUND`）；新版 `_appcenter_register` 会写 `1`/`1`/`0`，旧记录可执行 `UPDATE app SET install_volume_id=1, data_volume_id=1, data_share_volume_id=0 WHERE app_name='<name>'` |
 | 打开应用几秒后自动退出 | 缺 `app_user_group` 记录或 `/var/apps_ui/<name>` 软链；`state.json` 记录里查看 `own_unit`/`unit`，重新 POST 同名应用可补齐，再检查 `ls -l /var/apps_ui/` |
 | 静态站点了根路径资源 404 | 静态/代理响应会改写 `href/src/action/poster` 与 CSS `url(/...)`，但 JS 字符串拼接的绝对路径不会改；改用相对路径 |
 | 应用启停无效 | 应用未关联 `unit`（`unit` 为空）时无法对进程做启停；`POST /api/apps` 时加 `exec` 或 `unit` |

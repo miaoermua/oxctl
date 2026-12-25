@@ -1,6 +1,6 @@
 # OxCtl 文档
 
-OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不经过 fpk / fnpack / 应用中心。后端为纯 Python 3 标准库实现（`app/server/oxctl.py`），不依赖第三方包、不发起任何外部网络请求；前端为纯原生 HTML/CSS/JS，以 fnOS 桌面微应用（iframe）方式内嵌打开。
+OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不经过 fpk / fnpack / 应用中心。后端为纯 Python 3 标准库实现（`app/server/oxctl.py`），不依赖第三方包；除应用模板的版本检查与部署会访问上游发布源外，不发起外部网络请求。前端为纯原生 HTML/CSS/JS，以 fnOS 桌面微应用（iframe）方式内嵌打开。
 
 ## 文档索引
 
@@ -8,6 +8,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | --- | --- |
 | [api.md](api.md) | HTTP API：认证方式、全部接口、请求/响应字段、状态码、WebSocket 实时通知、拦截（guard）接口、面板「AI 接口」页各卡片与文档/接口的对应关系 |
 | [apps.md](apps.md) | 应用注入：创建三方应用、静态目录 / 反向代理两种模式、appcenter 落盘布局、桌面入口、路由规则、应用管理（启停 / 移除 / 更新） |
+| [templates.md](templates.md) | 应用模板：内置 EasyTier Web / Tailscale / PeerBanHelper / Cloudflare Tunnel / DDNS-GO / AdGuard Home / Immich、Docker 应用登记 fnOS Docker Compose 与启停桥接、模板 JSON 格式、检查更新、部署/更新/卸载 API、GitHub Actions 自动更新机器人 |
 | [systemd.md](systemd.md) | systemd 服务管理：新建自建服务、unit 模板、启停 / 自启 / 日志 / 删除、登记已有单元（adopt）、oxctl 自身单元与安装 / 卸载 |
 | [cli.md](cli.md) | `oxctl-cli` 命令行参考（对应面板「AI 接口」页的 CLI 用法）：全部子命令、参数格式、环境变量、输出说明 |
 
@@ -49,6 +50,7 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | `--www` | `/usr/local/oxctl/www` | 前端静态文件目录 |
 | `--socket` | `/run/oxctl/oxctl.sock` | unix socket 路径（启动时 chmod 0666，退出时删除） |
 | `--tcp` | `0.0.0.0:16767` | TCP 监听地址；`deploy/oxctl.service` 中固定传 `127.0.0.1:16767` |
+| `--templates` | 空（自动取 `<server>/../templates`） | 应用模板目录；也可用环境变量 `OXCTL_TEMPLATES` 覆盖 |
 | `--register-self` | — | 把 oxctl 自身注册进 appcenter 后退出（供 `install.sh` 调用） |
 
 ## 关键路径
@@ -57,6 +59,9 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
 | --- | --- |
 | `/usr/local/oxctl/server/oxctl.py` | 后端程序 |
 | `/usr/local/oxctl/www/` | 前端静态文件（`index.html`、`app.js`、`style.css`、`icon.png`） |
+| `/usr/local/oxctl/templates/` | 应用模板 JSON（`easytier-web.json`、`tailscale.json`、`peerbanhelper.json`、`cloudflared.json`、`ddns-go.json`、`adguardhome.json`、`immich.json`） |
+| `/opt/oxctl-apps/<name>/` | 模板应用的程序与配置目录（`bin/`、`start.sh`、`oxctl-ctl.sh`、`docker-compose.yml`、`icon.png`、`icon_64.png`） |
+| `/usr/trim/etc/dockermgr.conf` | fnOS Docker 管理服务配置；docker 类型模板会把 Compose 项目登记进 `projects` 并重启 `dockermgr.service`，卸载时移除 |
 | `/usr/local/bin/oxctl-cli` | CLI |
 | `/var/lib/oxctl/` | 数据目录（权限 700）：`api.token`、`state.json`、`oxctl.log`、`hosts.before-oxctl` |
 | `/etc/systemd/system/oxctl.service` | oxctl 自身 systemd 单元 |
@@ -82,7 +87,8 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   "adopted": [],
   "guard": { "telemetry": false, "update": false, "docker": false },
   "timers_original": null,
-  "history": []
+  "history": [],
+  "template_latest": {}
 }
 ```
 
@@ -92,6 +98,8 @@ OxCtl 是fnOS 的本地底层组件管理面板：**直接命令注入**，不�
   - `guard`：三组拦截开关及 `applied_at`。
   - `timers_original`：首次开启 `update` 拦截前的 apt 定时器 enabled 状态（用于关闭拦截时还原）。
   - `history`：操作历史，最多保留最近 80 条（`ts`、`action`、`detail`、`actor`）。
+  - `template_latest`：应用模板最近一次上游版本检查结果 `{ "<id>": { "version": "...", "checked_at": "..." } }`（失败时为 `error`）。
+  - 模板创建的应用在 `apps[]` 中额外带 `template`、`template_version`、`template_inputs`、`template_kind` 等字段，见 [templates.md](templates.md)。
 - **`oxctl.log`**：启动/停止日志与 HTTP 访问日志、异常堆栈。
 - **`hosts.before-oxctl`**：首次写入 `/etc/hosts` 拦截区块前的原始备份。
 

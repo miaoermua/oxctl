@@ -16,6 +16,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
         <span>仪表板</span>
       </button>
+      <button class="nav-item" data-tab="templates">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg>
+        <span>应用</span>
+      </button>
       <button class="nav-item" data-tab="services">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>
         <span>系统服务</span>
@@ -79,6 +83,20 @@
             <div class="item"><div class="k">运行权限</div><div class="v">root · <button class="linkbtn" id="btn-show-disc" type="button">免责声明</button></div></div>
           </div>
         </div>
+      </section>
+
+      <!-- ============ 应用（模板一键部署） ============ -->
+      <section class="panel" id="panel-templates">
+        <div class="card flat">
+          <h2>应用模板 <span class="tag primary">一键部署</span></h2>
+          <p class="hint">按模板下载 / 拉取软件，并调用 oxctl 创建 fnOS 原生应用（应用中心记录 + 桌面图标 + <code>/oxapp/&lt;name&gt;/</code> 路由）。部署后可在本页检查上游版本并更新。</p>
+          <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+            <button class="btn" id="btn-tpl-check">检查上游版本</button>
+            <span class="grow"></span>
+            <span class="tip" id="tpl-checked-at">尚未检查上游版本</span>
+          </div>
+        </div>
+        <div id="tpl-list"></div>
       </section>
 
       <!-- ============ 系统服务 ============ -->
@@ -225,6 +243,27 @@
       <button class="btn sm ghost" id="btn-log-close">关闭</button>
     </div>
     <div class="mbody"><pre id="log-body">—</pre></div>
+  </div>
+</div>
+
+<!-- 应用模板部署弹窗 -->
+<div class="modal-bg" id="tpl-modal">
+  <div class="modal" style="max-width:600px">
+    <div class="mhead">
+      <span class="mt" id="tpl-modal-title">部署应用</span>
+      <span class="tag primary" id="tpl-modal-ver"></span>
+      <span style="flex:1"></span>
+      <button class="btn sm ghost" id="btn-tpl-cancel">取消</button>
+    </div>
+    <div class="mbody">
+      <p class="hint" id="tpl-modal-desc" style="margin:0 0 16px;color:var(--text2);font-size:14px;line-height:20px"></p>
+      <div class="form-grid" id="tpl-modal-inputs"></div>
+      <div class="tpl-warn"><span class="dot amber"></span><span>将写入 systemd 单元 <code>oxapp-&lt;name&gt;.service</code> 并注册到 fnOS 应用中心；下载、解压或拉取镜像可能需要数分钟，期间请勿关闭页面。</span></div>
+      <div class="form-actions">
+        <button class="btn primary" id="btn-tpl-deploy">部署</button>
+        <span class="tip muted" id="tpl-modal-tip" style="font-size:13px"></span>
+      </div>
+    </div>
   </div>
 </div>
 

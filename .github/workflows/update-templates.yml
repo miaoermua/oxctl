@@ -1,0 +1,46 @@
+name: Update app templates
+
+on:
+  schedule:
+    - cron: "17 20 * * *"   # 每天 04:17（Asia/Shanghai）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-app-templates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check upstream versions
+        id: bump
+        run: python scripts/update_templates.py
+
+      - name: Open / update pull request
+        if: steps.bump.outputs.updated == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: bot/update-app-templates
+          delete-branch: true
+          add-paths: app/templates
+          commit-message: "chore(templates): update app template versions"
+          title: "chore(templates): update app template versions"
+          body: |
+            ${{ steps.bump.outputs.summary }}
+
+            ---
+            由 `scripts/update_templates.py` 在 GitHub Actions 中自动生成；合并后 oxctl 面板「应用」页即可检查并更新到新版本。
