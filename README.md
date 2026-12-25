@@ -1,6 +1,8 @@
 # oxctl
 
-fnOS 的本地底层组件管理面板：**直接命令注入**，不走 fpk / fnpack / 应用中心。
+fnOS 的本地底层组件管理面板：**直接命令注入**，不走 fpk / fnpack / 应用中心，可以让 Agent 和用户直接用最熟悉 Linux 结构操作管理 fnOS 侧载应用，以原生应用展开。
+
+
 
 - 作为 fnOS 桌面“微应用”嵌入打开（对齐官方 trim.vm / trim.security：`trim_sac.entry` 中 `open_type='iframe'` + `micro_app=true` + `url={"path":"/oxctl/"}`）
 - nginx 注入 `/oxctl/`（面板）与 `/oxapp/<name>/`（oxctl 托管的三方应用），均反代到 `/run/oxctl/oxctl.sock`
