@@ -87,9 +87,8 @@
     t.appendChild(d); t.appendChild(s);
     $('toast').appendChild(t);
     setTimeout(function () {
-      t.style.transition = 'opacity .25s';
-      t.style.opacity = '0';
-      setTimeout(function () { t.remove(); }, 280);
+      t.classList.add('out');
+      setTimeout(function () { t.remove(); }, 220);
     }, ms || 3200);
   }
   function showErr(e) { toast(String((e && e.message) || e), 'err'); }

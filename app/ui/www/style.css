@@ -16,6 +16,31 @@
   --sans:"PingFang SC","SF Pro Text","Helvetica Neue","Helvetica","Arial",sans-serif;
   --radius:12px; --radius-s:8px; --radius-xs:6px;
   --overlay:rgba(255,255,255,.7);
+  /* ---- Semi 过渡令牌（与 fnOS index-jY-tx2YL.css 同名同值） ---- */
+  --semi-transition_duration-fastest:90ms;
+  --semi-transition_duration-faster:.12s;
+  --semi-transition_duration-fast:.18s;
+  --semi-transition_duration-normal:.6s;
+  --semi-transition_duration-slow:1s;
+  --semi-transition_duration-slower:1.2s;
+  --semi-transition_duration-slowest:1.8s;
+  --semi-transition_duration-none:0ms;
+  --semi-transition_delay-fastest:90ms;
+  --semi-transition_delay-faster:.12s;
+  --semi-transition_delay-fast:.18s;
+  --semi-transition_delay-normal:.6s;
+  --semi-transition_delay-none:0ms;
+  --semi-transition_function-easeIn:cubic-bezier(.4,0,1,1);
+  --semi-transition_function-easeOut:cubic-bezier(0,0,.2,1);
+  --semi-transition_function-easeInOut:cubic-bezier(.4,0,.2,1);
+  --semi-transition_function-linear:linear;
+  /* Semi Modal / Popover 动效曲线（easeOutCubic，原生弹窗用值） */
+  --semi-transition_function-easeOutCubic:cubic-bezier(.215,.61,.355,1);
+  /* 组合别名：交互态 / 焦点 / 浮层 */
+  --tx-color:var(--semi-transition_duration-fast) var(--semi-transition_function-easeIn);
+  --tx-hover:var(--semi-transition_duration-fast) var(--semi-transition_function-easeOut);
+  --tx-focus:var(--semi-transition_duration-faster) var(--semi-transition_function-easeOut);
+  --tx-pop:var(--semi-transition_duration-faster) var(--semi-transition_function-easeOutCubic);
 }
 html[data-theme=dark]{
   --brand:#3388ff; --brand-hover:#66a8ff; --brand-active:#99c7ff; --brand-light:rgba(51,136,255,.18);
@@ -65,7 +90,7 @@ a{color:var(--brand);text-decoration:none}
   display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:8px;
   border:0;background:transparent;color:var(--text1);border-radius:6px;
   font-size:14px;font-weight:500;line-height:20px;cursor:pointer;text-align:left;
-  transition:background .15s,color .15s;
+  transition:background-color var(--tx-color),color var(--tx-color);
 }
 .nav-item svg{width:16px;height:16px;flex:0 0 auto}
 .nav-item:hover{background:var(--bg1);color:var(--text0)}
@@ -102,7 +127,7 @@ a{color:var(--brand);text-decoration:none}
   height:36px;padding:0 16px;border-radius:var(--radius-s);
   border:1px solid transparent;background:var(--fill1);color:var(--text0);
   font-size:14px;font-weight:600;line-height:20px;cursor:pointer;white-space:nowrap;
-  transition:background .15s,border-color .15s,color .15s,opacity .15s;
+  transition:background-color var(--tx-color),border-color var(--tx-color),color var(--tx-color),opacity var(--tx-color);
 }
 .btn:hover{background:var(--fill2)}
 .btn:active{background:var(--fill2);opacity:.9}
@@ -119,7 +144,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .btn.sm{height:28px;padding:0 12px;font-size:14px;line-height:20px;border-radius:6px;font-weight:600}
 .btn.icon{padding:0 9px}
 .btn[disabled]{opacity:.5;cursor:not-allowed}
-.btn .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:rot .7s linear infinite}
+.btn .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:rot .7s var(--semi-transition_function-linear) infinite}
 .btn:not(.primary):not(.danger-solid) .spin{border-color:var(--fill2);border-top-color:var(--text1)}
 @keyframes rot{to{transform:rotate(360deg)}}
 
@@ -128,7 +153,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .dot.red{background:var(--danger)}
 .dot.amber{background:var(--warning)}
 .dot.blue{background:var(--brand)}
-.dot.live{box-shadow:0 0 0 0 var(--success-border);animation:beat 2.4s ease-out infinite}
+.dot.live{box-shadow:0 0 0 0 var(--success-border);animation:beat 2.4s var(--semi-transition_function-easeOut) infinite}
 @keyframes beat{0%{box-shadow:0 0 0 0 rgba(0,158,97,.35)}70%{box-shadow:0 0 0 7px rgba(0,158,97,0)}100%{box-shadow:0 0 0 0 rgba(0,158,97,0)}}
 
 /* 对齐 .semi-tag-default / .semi-tag-small：12px / 16px / 20px 高 */
@@ -204,7 +229,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .field input,.field select,.field textarea,.input{
   width:100%;height:36px;padding:0 12px;border-radius:6px;
   background:var(--fill0);border:1px solid var(--border);color:var(--text0);
-  font-size:14px;line-height:20px;outline:none;transition:border-color .15s,background .15s,box-shadow .15s;
+  font-size:14px;line-height:20px;outline:none;transition:border-color var(--tx-focus),background-color var(--tx-focus),box-shadow var(--tx-focus);
 }
 .field input:hover,.field select:hover{border-color:var(--text3)}
 .field input:focus,.field select:focus,.field textarea:focus,.input:focus{
@@ -221,7 +246,7 @@ html[data-theme=dark] .btn.danger:hover{background:rgba(229,108,94,.24)}
 .svc{
   display:flex;gap:16px;align-items:flex-start;padding:16px 20px;margin-bottom:12px;
   background:var(--bg1);border:1px solid var(--card-border);border-radius:var(--radius);
-  transition:border-color .15s,box-shadow .15s;
+  transition:border-color var(--tx-hover),box-shadow var(--tx-hover);
 }
 .svc:hover{border-color:var(--border);box-shadow:var(--shadow-1)}
 .svc .sdot{margin-top:8px;width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:var(--text3)}
@@ -282,12 +307,12 @@ html[data-theme=dark] .empty-ill .ill-dark{display:block}
 .switch input{position:absolute;opacity:0;width:0;height:0}
 .switch .tr{
   position:absolute;inset:0;border-radius:12px;background:var(--fill2);
-  transition:background .18s;
+  transition:background-color var(--semi-transition_duration-fast) var(--semi-transition_function-easeIn);
 }
 .switch .tr:before{
   content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:50%;
   background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.16),0 0 1px rgba(0,0,0,.2);
-  transition:transform .18s;
+  transition:transform var(--semi-transition_duration-fast) var(--semi-transition_function-easeInOut);
 }
 .switch input:checked + .tr{background:var(--brand)}
 .switch input:checked + .tr:before{transform:translateX(18px)}
@@ -322,7 +347,7 @@ pre.code{
 
 /* 面板切换 */
 section.panel{display:none}
-section.panel.active{display:block;animation:fadeIn .18s ease}
+section.panel.active{display:block;animation:fadeIn var(--semi-transition_duration-fast) var(--semi-transition_function-easeOut)}
 @keyframes fadeIn{from{opacity:.35;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 /* 令牌输入卡 */
@@ -337,13 +362,15 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
   position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;padding:24px;
   background:rgba(0,0,0,.45);backdrop-filter:blur(2px);
 }
-.modal-bg.show{display:flex}
+.modal-bg.show{display:flex;animation:dmask var(--semi-transition_duration-fastest) var(--semi-transition_function-easeOutCubic)}
 .modal{
   width:100%;max-width:880px;max-height:80vh;display:flex;flex-direction:column;
   background:var(--bg1);border-radius:16px;box-shadow:var(--shadow-elevated);
-  border:1px solid var(--card-border);overflow:hidden;animation:pop .16s ease;
+  border:1px solid var(--card-border);overflow:hidden;
+  animation:pop var(--semi-transition_duration-faster) var(--semi-transition_function-easeOutCubic);
 }
-@keyframes pop{from{opacity:.5;transform:scale(.985)}to{opacity:1;transform:none}}
+/* 与 Semi Modal 一致的入场关键帧（原生 .semi-modal-content：scale(.7) → 1） */
+@keyframes pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
 .modal .mhead{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--divider);flex-wrap:wrap}
 .modal .mt{font-size:18px;font-weight:600;line-height:28px}
 .modal .mbody{padding:16px 20px 20px;overflow:auto}
@@ -368,21 +395,22 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
 .linkbtn:hover{text-decoration:underline}
 .dmodal-layer{position:fixed;inset:0;z-index:100;display:none}
 .dmodal-layer.show{display:block}
-.dmodal-mask{position:fixed;inset:0;background:var(--overlay);animation:dmask .09s ease}
+.dmodal-mask{position:fixed;inset:0;background:var(--overlay);animation:dmask var(--semi-transition_duration-fastest) var(--semi-transition_function-easeOutCubic)}
 .dmodal-wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
 .dmodal{
   position:relative;width:100%;max-width:480px;padding:0 24px;
   background:var(--bg1);border:1px solid var(--card-border);border-radius:12px;
-  box-shadow:var(--shadow-elevated);animation:dpop .12s cubic-bezier(.215,.61,.355,1);
+  box-shadow:var(--shadow-elevated);animation:dpop var(--tx-pop);
 }
 @keyframes dmask{from{opacity:0}to{opacity:1}}
-@keyframes dpop{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
+/* 原生 .semi-modal-content-keyframe-show：opacity 0 + scale(.7) → 1 */
+@keyframes dpop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
 .dmodal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:24px 0 8px}
 .dmodal-title{margin:0;font-size:18px;font-weight:600;line-height:24px;color:var(--text0);font-family:var(--sans)}
 .dmodal-close{
   display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
   width:28px;height:28px;padding:4px;margin:-2px -4px 0 0;border:0;border-radius:6px;
-  background:transparent;color:var(--text1);cursor:pointer;transition:background .15s,color .15s;
+  background:transparent;color:var(--text1);cursor:pointer;transition:background-color var(--tx-color),color var(--tx-color);
 }
 .dmodal-close:hover{background:var(--fill1);color:var(--text0)}
 .dmodal-close svg{width:16px;height:16px}
@@ -406,7 +434,7 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
 .upd-box.ok{background:var(--success-bg);color:var(--success);border:1px solid var(--success-border)}
 .upd-box.warn{background:var(--warning-bg);color:var(--warning);border:1px solid var(--warning-border)}
 .upd-box.err{background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger-border)}
-.upd-box .spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border:2px solid var(--warning-border);border-top-color:var(--warning);border-radius:50%;animation:rot .7s linear infinite}
+.upd-box .spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border:2px solid var(--warning-border);border-top-color:var(--warning);border-radius:50%;animation:rot .7s var(--semi-transition_function-linear) infinite}
 .upd-hosted{margin-top:14px}
 .upd-hosted .uh-title{font-size:13px;line-height:20px;color:var(--text2);margin-bottom:2px}
 .upd-hosted .uh-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--divider);font-size:14px;line-height:20px}
@@ -420,8 +448,9 @@ section.panel.active{display:block;animation:fadeIn .18s ease}
   display:flex;align-items:center;gap:8px;max-width:min(520px,86vw);
   padding:10px 16px;border-radius:var(--radius-s);background:var(--bg1);
   border:1px solid var(--card-border);box-shadow:var(--shadow-2);
-  font-size:14px;line-height:20px;color:var(--text0);animation:fadeIn .16s ease;
+  font-size:14px;line-height:20px;color:var(--text0);animation:fadeIn var(--semi-transition_duration-faster) var(--semi-transition_function-easeOut);
 }
+.toast.out{opacity:0;transition:opacity var(--semi-transition_duration-fast) var(--semi-transition_function-easeIn)}
 .toast .tdot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:0 0 auto}
 .toast.ok .tdot{background:var(--success)}
 .toast.warn .tdot{background:var(--warning)}
