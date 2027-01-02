@@ -13,7 +13,7 @@
     "https://github.com/jeessy2.png?size=256",
     "https://raw.githubusercontent.com/jeessy2/ddns-go/master/favicon.ico"
   ],
-  "version": "7.0.8",
+  "version": "7.0.10",
   "port": 9876,
   "upstream": {
     "type": "github-release",
